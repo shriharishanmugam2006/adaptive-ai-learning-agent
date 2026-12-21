@@ -1,73 +1,118 @@
 # QUIZ AI – AI-Based Automatic Quiz Generation System
 
-A complete, functional web application built with **Python**, **Streamlit**, **Google Gemini AI**, **LangChain**, **LangGraph**, and **SQLite** that converts PDF and TXT study documents into interactive, timed multiple-choice quizzes with automatic scoring and persistent history.
+An AI-powered quiz generation web application that converts student study materials into interactive multiple-choice quizzes. It uses Python, Streamlit, Google Gemini AI, LangChain, LangGraph, and SQLite.
 
----
+## 1. Project Overview
 
-## Key Features
+QUIZ AI helps students practise and evaluate their knowledge by automatically generating quizzes from uploaded PDF and TXT study materials.
 
-1. **Login & Registration**
-   - Full user registration, login (username or email), and logout.
-   - Secure per-user salted **PBKDF2-SHA256** password hashing (260,000 iterations) with constant-time verification (`hmac.compare_digest`).
-   - Strict input validation and per-user data isolation in SQLite.
+Students can upload notes, generate questions, attend quizzes, view scores, and review previous attempts.
 
-2. **Dashboard**
-   - Modern blue & teal theme with KPI cards: Total Quizzes, Completed Attempts, Average Score, and Best Score.
-   - Altair area chart visualizing score trends across attempts.
-   - Quick navigation buttons and recent activity feed with direct Review/Take/Delete actions.
+## 2. Key Features
 
-3. **Document Upload & Text Extraction**
-   - Supports `.pdf` (via `pypdf`) and `.txt` (multi-encoding UTF-8 / CP1252 / Latin-1).
-   - Validates extension, size (max 15 MB), encrypted/corrupt/scanned-image PDFs, and minimum content length.
-   - Displays clean extracted content with keyword filtering, document metrics, and downloadable `.txt` export.
-   - Includes a bundled sample file (`sample_docs/machine_learning_notes.txt`) for quick mentor demonstrations.
+### 1. Login and Registration
+- User registration and login.
+- Username or email authentication.
+- Secure password hashing using PBKDF2-SHA256.
+- Separate user data storage.
 
-4. **AI Quiz Generation (Gemini + LangChain + LangGraph)**
-   - Stateful **LangGraph** workflow:
-     `prepare_document` → `generate_questions` → `validate_questions` → *(conditional retry on validation issues)* → `finalize_quiz`
-   - Generates MCQs with **4 distinct options**, **correct answer**, **topic tag**, **explanation**, and **easy / medium / hard** difficulty levels.
-   - Uses **real Google Gemini API** via `langchain-google-genai` structured output when `GEMINI_API_KEY` is configured in `.env`.
-   - **No fake AI results**: when no API key is configured, live AI generation is disabled and an explicitly labeled **Sample Preview Mode** is offered for UI/workflow demonstrations.
+### 2. Dashboard
+- Total quizzes completed.
+- Average score and best score.
+- Quiz activity overview.
+- Score tracking.
 
-5. **Take Quiz**
-   - One-question-at-a-time interactive layout with option cards.
-   - Live countdown timer (`@st.fragment(run_every=1)`) that auto-submits at `00:00`.
-   - Progress bar, answered count, Previous/Next/Clear controls, jump-to-question pills, and confirmation prompt when unanswered questions remain.
+### 3. Document Upload
+- Supports PDF and TXT files.
+- Extracts text from uploaded documents.
+- Validates file format and size.
+- Displays extracted study content.
+- Includes sample study notes.
 
-6. **Results & Export**
-   - Automatic grading with final score, percentage, grade badge, correct/incorrect/unanswered counts, and elapsed time.
-   - Visual answer distribution chart (Altair).
-   - Filterable question-by-question review showing your selection, the correct answer, and explanation.
-   - Downloadable **CSV** and **JSON** result reports.
+### 4. AI Quiz Generation
+- Generates MCQs using Google Gemini AI.
+- Uses LangChain for AI integration.
+- Uses LangGraph to manage the generation workflow.
+- Supports Easy, Medium, and Hard difficulty levels.
+- Generates four options, correct answers, topics, and explanations.
+- Provides Sample Preview Mode without an API key.
 
-7. **Quiz History**
-   - Every completed attempt and individual answer is saved in SQLite.
-   - Filter history by title search, difficulty, and source (`Gemini AI` vs `Sample Preview`).
-   - Score history line chart, one-click Review, Retake, and Delete actions.
+### 5. Quiz Assessment
+- Interactive multiple-choice questions.
+- Answer selection.
+- Automatic answer evaluation.
+- Score calculation.
+- Correct and incorrect answer identification.
 
----
+### 6. Results and Reports
+- Displays final score and percentage.
+- Shows correct and incorrect answers.
+- Provides explanations.
+- Supports CSV and JSON downloads.
 
-## Project Structure
+### 7. Quiz History
+- Stores completed quiz attempts.
+- Displays previous scores.
+- Allows users to review and delete previous attempts.
+
+## 3. Technologies Used
+
+| Technology | Purpose |
+|---|---|
+| Python | Backend development |
+| Streamlit | Frontend development |
+| HTML and CSS | Interface styling |
+| Google Gemini AI | AI question generation |
+| LangChain | Connects Python with Gemini |
+| LangGraph | Manages AI workflow |
+| SQLite | Database management |
+| PyPDF | PDF text extraction |
+| Pandas | Result processing and reports |
+
+## 4. System Architecture
+
+The application follows this workflow:
+
+1. Student registers or logs in.
+2. Student uploads a PDF or TXT document.
+3. Python extracts the document text.
+4. LangGraph manages the AI generation workflow.
+5. LangChain connects the application to Gemini AI.
+6. Gemini generates multiple-choice questions.
+7. The student attends the quiz.
+8. Python evaluates the answers.
+9. SQLite stores quiz results and history.
+10. The student views scores and feedback.
+
+## 5. Project Structure
 
 ```text
 QUIZ AI/
-├── app.py                        # Streamlit entry point & router
-├── requirements.txt              # Python dependencies
-├── .env.example                  # Environment variable template
-├── .gitignore                    # Excludes .env, .venv, SQLite DBs
+│
+├── app.py
+├── requirements.txt
+├── .env.example
+├── .gitignore
+├── README.md
+│
 ├── .streamlit/
-│   └── config.toml               # Blue & teal theme configuration
+│   └── config.toml
+│
 ├── sample_docs/
 │   └── machine_learning_notes.txt
+│
 ├── src/
-│   ├── config.py                 # Env loading & app constants
-│   ├── security.py               # PBKDF2 hashing & input validation
-│   ├── database.py               # SQLite schema & user-scoped CRUD
-│   ├── document_processor.py     # PDF/TXT validation & extraction
-│   ├── ai_generator.py           # LangChain + LangGraph + Gemini pipeline
-│   ├── sample_data.py            # Labeled Sample Preview question bank
-│   ├── styles.py                 # Custom CSS & reusable UI components
+│   ├── __init__.py
+│   ├── config.py
+│   ├── security.py
+│   ├── database.py
+│   ├── document_processor.py
+│   ├── ai_generator.py
+│   ├── sample_data.py
+│   ├── styles.py
+│   │
 │   └── views/
+│       ├── __init__.py
 │       ├── auth_page.py
 │       ├── dashboard_page.py
 │       ├── upload_page.py
@@ -75,53 +120,98 @@ QUIZ AI/
 │       ├── quiz_page.py
 │       ├── results_page.py
 │       └── history_page.py
+│
 └── tests/
-    └── test_workflow.py          # Automated unit, LangGraph, DB & UI tests
+    └── test_workflow.py
 ```
 
----
+## 6. Database
 
-## Setup & Running Locally
+SQLite is used to store:
 
-### 1. Activate the virtual environment (or create one)
-```powershell
-# Using existing .venv created in this folder:
-.\.venv\Scripts\activate
+- User registration details.
+- Quiz information.
+- Generated questions.
+- Student answers.
+- Quiz scores.
+- Previous quiz attempts.
 
-# Or creating a fresh environment:
+## 7. Installation and Execution
+
+### Step 1: Open CMD
+
+```cmd
+cd /d "D:\Ai quiz"
+```
+
+### Step 2: Create a virtual environment
+
+```cmd
 python -m venv .venv
-.\.venv\Scripts\activate
+```
+
+### Step 3: Activate the environment
+
+```cmd
+.venv\Scripts\activate
+```
+
+### Step 4: Install dependencies
+
+```cmd
 pip install -r requirements.txt
 ```
 
-### 2. Configure your Gemini API key (for live AI quiz generation)
-Copy `.env.example` to `.env` and insert your real Google Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey):
+### Step 5: Configure Gemini API
+
+Create a `.env` file using `.env.example`.
+
+Add your API key:
+
 ```env
 GEMINI_API_KEY=your_actual_gemini_api_key
-GEMINI_MODEL=gemini-3.5-flash-lite
-```
-> If `.env` is absent or the key is left as the placeholder, the app automatically enters **Sample Preview Mode** and clearly labels sample quizzes so real AI generation is never faked.
-
-### 3. Run the application
-```powershell
-.\.venv\Scripts\streamlit.exe run app.py
-```
-The app opens at `http://localhost:8501`.
-
-### 4. Run automated tests
-```powershell
-.\.venv\Scripts\pytest.exe -v
+GEMINI_MODEL=gemini-2.5-flash
 ```
 
----
+Keep your actual API key private. Never upload `.env` to GitHub.
 
-## Mentor Demo Walkthrough
-1. Register a new student account on the **Login / Register** screen (and test invalid password / duplicate username validation).
-2. Review the **Dashboard** KPIs.
-3. Open **Upload Document** and upload any PDF/TXT (or click **Load Sample Study Notes**), inspect the extracted text, and test the keyword filter.
-4. Open **AI Quiz Generator**, select difficulty (`Easy` / `Medium` / `Hard`), question count, and time limit.
-   - With `GEMINI_API_KEY` set: click **Generate with Gemini AI** and inspect the **LangGraph Pipeline Execution Trace**.
-   - Without an API key: click **Load Sample Preview Quiz** to demonstrate the full quiz flow honestly.
-5. Take the quiz one question at a time, jump between questions, watch the live countdown timer, and submit.
-6. Inspect **Results**, filter incorrect/correct answers, and download the CSV/JSON report.
-7. Open **Quiz History** to view saved SQLite attempts, filter them, review past results, or retake a quiz.
+### Step 6: Run the application
+
+```cmd
+streamlit run app.py
+```
+
+### Step 7: Open the application
+
+```text
+http://localhost:8501
+```
+
+## 8. Sample Demonstration
+
+1. Register a student account.
+2. Log in to the application.
+3. Upload a PDF or TXT study document.
+4. Select the difficulty level.
+5. Generate quiz questions using Gemini AI.
+6. Answer the questions.
+7. Submit the quiz.
+8. View the final score.
+9. Download the result report.
+10. Review previous quiz attempts.
+
+## 9. AI Model and Dataset
+
+**AI Model:** Google Gemini AI.
+
+**Dataset:** Student-uploaded PDF and TXT study materials are used as input data. The project does not require a fixed external training dataset.
+
+Gemini is a pre-trained AI model. The application provides the uploaded study content as context for question generation; it does not train Gemini from scratch.
+
+## 10. Expected Outcome
+
+The system provides an interactive learning platform where students can generate quizzes from their own study materials, evaluate their knowledge, receive feedback, and track their learning progress.
+
+## 11. Conclusion
+
+QUIZ AI simplifies quiz preparation through artificial intelligence. It reduces manual question creation, supports self-assessment, and helps students improve their understanding through automated evaluation and feedback.
