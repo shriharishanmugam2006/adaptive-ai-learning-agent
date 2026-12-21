@@ -1,0 +1,36 @@
+Machine Learning and Artificial Intelligence — Study Notes
+
+1. Introduction to Machine Learning
+Machine learning (ML) is a subfield of artificial intelligence that enables computer systems to learn patterns from data and improve their performance on specific tasks without being explicitly programmed for every rule. Instead of hand-coding conditional logic, developers feed training data to algorithms that build mathematical models capable of making predictions or decisions on unseen data.
+
+2. Major Learning Paradigms
+- Supervised Learning: The algorithm learns from labeled training examples where each input is paired with a known target output. Common tasks include classification (predicting discrete categories such as spam vs. not spam) and regression (predicting continuous values such as house prices). Popular algorithms include linear regression, logistic regression, decision trees, random forests, support vector machines, and neural networks.
+- Unsupervised Learning: The algorithm discovers hidden structure or patterns in unlabeled data without predefined outputs. Key applications include clustering (e.g., k-means, hierarchical clustering), dimensionality reduction (e.g., Principal Component Analysis or PCA), and anomaly detection.
+- Reinforcement Learning: An agent interacts with an environment by taking actions, observing states, and receiving rewards or penalties. The objective is to learn a policy that maximizes cumulative long-term reward, commonly applied in robotics, game playing, and autonomous control systems.
+
+3. Data Preprocessing and Feature Engineering
+High-quality data is essential for reliable machine learning models. Typical preprocessing steps include handling missing values (imputation or removal), encoding categorical variables (one-hot encoding or ordinal encoding), scaling numerical features (standardization or min-max normalization), and removing outliers or duplicate records. Feature engineering transforms raw attributes into informative representations that help models generalize better.
+
+4. Model Training, Validation, and Generalization
+Datasets are typically partitioned into three subsets:
+- Training set: Used to fit the model parameters.
+- Validation set: Used to tune hyperparameters, compare architectures, and detect overfitting early.
+- Test set: Held out strictly until final evaluation to measure unbiased generalization performance.
+
+K-fold cross-validation strengthens evaluation by splitting the training data into k equal folds so that each fold serves once as the validation set while the remaining k - 1 folds train the model.
+
+5. Overfitting, Underfitting, and the Bias-Variance Trade-off
+- Underfitting occurs when a model is too simple to capture underlying patterns in the data, producing high error on both training and validation sets (high bias).
+- Overfitting occurs when a model is overly complex and memorizes random noise in the training data, producing very low training error but high validation error (high variance).
+- Regularization methods such as L1 (Lasso), L2 (Ridge), dropout in neural networks, and early stopping constrain model complexity to improve generalization.
+
+6. Evaluation Metrics
+For classification tasks, a confusion matrix summarizes true positives (TP), true negatives (TN), false positives (FP), and false negatives (FN).
+- Accuracy = (TP + TN) / (TP + TN + FP + FN), best suited for balanced datasets.
+- Precision = TP / (TP + FP), measuring the proportion of positive predictions that are actually correct.
+- Recall (Sensitivity) = TP / (TP + FN), measuring the proportion of actual positives correctly identified.
+- F1-Score = 2 * (Precision * Recall) / (Precision + Recall), the harmonic mean balancing precision and recall, especially valuable for imbalanced classes.
+For regression tasks, common metrics include Mean Absolute Error (MAE), Mean Squared Error (MSE), Root Mean Squared Error (RMSE), and R-squared (coefficient of determination).
+
+7. Large Language Models and Agentic Workflows
+Modern generative AI builds on transformer architectures that use scaled dot-product self-attention to model relationships across sequences of tokens in parallel. Frameworks like LangChain standardize prompt templates, structured output parsing, and model integrations (such as Google Gemini), while LangGraph orchestrates stateful, cyclic workflows with validation nodes and conditional retries to produce reliable, structured outputs.
