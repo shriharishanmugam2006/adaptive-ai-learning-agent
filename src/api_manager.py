@@ -508,11 +508,14 @@ def invoke_with_backoff(
             last_exc = exc
 
             if kind == "quota_exhausted":
-                raise QuotaExceededError(friendly) from exc
+                msg = str(exc) if "openrouter" in str(exc).lower() else friendly
+                raise QuotaExceededError(msg) from exc
             if kind == "auth":
-                raise QuizGenerationError(friendly) from exc
+                msg = str(exc) if "openrouter" in str(exc).lower() else friendly
+                raise QuizGenerationError(msg) from exc
             if kind == "model_not_found":
-                raise QuizGenerationError(friendly) from exc
+                msg = str(exc) if "openrouter" in str(exc).lower() else friendly
+                raise QuizGenerationError(msg) from exc
 
             if kind == "transient" and attempt < attempts - 1:
                 delay = min(max_delay, base_delay * (2 ** attempt)) + random.uniform(0.05, 0.35)
@@ -520,8 +523,9 @@ def invoke_with_backoff(
                 continue
 
             if kind == "transient":
+                base_msg = str(exc) if "openrouter" in str(exc).lower() else friendly
                 raise TransientAPIError(
-                    f"{friendly} (retried {attempts} attempt(s)). "
+                    f"{base_msg} (retried {attempts} attempt(s)). "
                     "You can also use Sample Preview Mode while the API recovers."
                 ) from exc
 

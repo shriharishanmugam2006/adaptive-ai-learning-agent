@@ -57,6 +57,19 @@ def _public_user(row: sqlite3.Row, last_login_override: Optional[str] = None) ->
         "email_verified": bool(row["email_verified"]) if "email_verified" in keys else False,
         "google_linked": bool(row["google_sub"]) if "google_sub" in keys else False,
         "avatar_url": row["avatar_url"] if "avatar_url" in keys else None,
+        "theme_preference": (
+            row["theme_preference"]
+            if "theme_preference" in keys and row["theme_preference"] in ("dark", "light")
+            else "dark"
+        ),
+        "theme_preset": (
+            str(row["theme_preset"])
+            if "theme_preset" in keys and row["theme_preset"]
+            else "ocean_blue"
+        ),
+        "theme_custom_json": (
+            row["theme_custom_json"] if "theme_custom_json" in keys else None
+        ),
         "created_at": row["created_at"],
         "last_login_at": last_login_override if last_login_override is not None else row["last_login_at"],
     }
@@ -169,6 +182,16 @@ class Database:
                 )
             if "avatar_url" not in existing_cols:
                 conn.execute("ALTER TABLE users ADD COLUMN avatar_url TEXT;")
+            if "theme_preference" not in existing_cols:
+                conn.execute(
+                    "ALTER TABLE users ADD COLUMN theme_preference TEXT NOT NULL DEFAULT 'dark';"
+                )
+            if "theme_preset" not in existing_cols:
+                conn.execute(
+                    "ALTER TABLE users ADD COLUMN theme_preset TEXT NOT NULL DEFAULT 'ocean_blue';"
+                )
+            if "theme_custom_json" not in existing_cols:
+                conn.execute("ALTER TABLE users ADD COLUMN theme_custom_json TEXT;")
 
             conn.execute(
                 """
@@ -208,7 +231,7 @@ class Database:
                     difficulty TEXT NOT NULL CHECK (difficulty IN ('easy', 'medium', 'hard')),
                     question_count INTEGER NOT NULL,
                     time_limit_minutes INTEGER NOT NULL,
-                    source TEXT NOT NULL CHECK (source IN ('gemini_ai', 'local_ai', 'sample_preview')),
+                    source TEXT NOT NULL CHECK (source IN ('openrouter_ai', 'gemini_ai', 'local_ai', 'sample_preview')),
                     model_name TEXT,
                     created_at TEXT NOT NULL,
                     FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE,
@@ -300,6 +323,71 @@ class Database:
             )
             conn.execute("CREATE INDEX IF NOT EXISTS idx_attempts_quiz ON attempts(quiz_id);")
 
+            # Non-destructive migration: attach documents to optional notebooks
+            doc_cols = {
+                row["name"] for row in conn.execute("PRAGMA table_info(documents)").fetchall()
+            }
+            if "notebook_id" not in doc_cols:
+                conn.execute("ALTER TABLE documents ADD COLUMN notebook_id INTEGER;")
+
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS notebooks (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER NOT NULL,
+                    title TEXT NOT NULL,
+                    description TEXT DEFAULT '',
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+                )
+                """
+            )
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_notebooks_user ON notebooks(user_id, updated_at DESC, id DESC);")
+
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS chat_messages (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER NOT NULL,
+                    notebook_id INTEGER NOT NULL,
+                    role TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
+                    content TEXT NOT NULL,
+                    references_json TEXT NOT NULL DEFAULT '[]',
+                    source_provider TEXT,
+                    model_name TEXT,
+                    created_at TEXT NOT NULL,
+                    FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE,
+                    FOREIGN KEY (notebook_id) REFERENCES notebooks (id) ON DELETE CASCADE
+                )
+                """
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_chat_user_nb ON chat_messages(user_id, notebook_id, id ASC);"
+            )
+
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS studio_artifacts (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER NOT NULL,
+                    notebook_id INTEGER NOT NULL,
+                    artifact_type TEXT NOT NULL CHECK (artifact_type IN ('summary', 'notes', 'topics', 'flashcards', 'mindmap', 'study_guide', 'infographic', 'presentation')),
+                    title TEXT NOT NULL,
+                    content_json TEXT NOT NULL,
+                    doc_ids_hash TEXT NOT NULL,
+                    source_provider TEXT,
+                    model_name TEXT,
+                    created_at TEXT NOT NULL,
+                    FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE,
+                    FOREIGN KEY (notebook_id) REFERENCES notebooks (id) ON DELETE CASCADE
+                )
+                """
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_studio_lookup ON studio_artifacts(user_id, notebook_id, artifact_type, doc_ids_hash);"
+            )
+
             # Persistent cross-user, cross-restart question bank to minimize AI API calls
             conn.execute(
                 """
@@ -308,7 +396,7 @@ class Database:
                     content_hash TEXT NOT NULL,
                     difficulty TEXT NOT NULL CHECK (difficulty IN ('easy', 'medium', 'hard')),
                     topic_focus_norm TEXT NOT NULL DEFAULT '',
-                    source TEXT NOT NULL CHECK (source IN ('gemini_ai', 'local_ai')),
+                    source TEXT NOT NULL CHECK (source IN ('openrouter_ai', 'gemini_ai', 'local_ai')),
                     model_name TEXT NOT NULL,
                     stem_hash TEXT NOT NULL,
                     question_text TEXT NOT NULL,
@@ -340,16 +428,145 @@ class Database:
 
         self._run_write(_migrate)
         self._migrate_quizzes_source_check()
+        self._migrate_question_cache_source_check()
+        self._migrate_studio_artifact_types()
+
+    def _migrate_question_cache_source_check(self) -> None:
+        """Non-destructively widen question_cache.source CHECK to allow 'openrouter_ai'."""
+        with self._write_lock:
+            conn = self._open_connection()
+            try:
+                row = conn.execute(
+                    "SELECT sql FROM sqlite_master WHERE type='table' AND name='question_cache'"
+                ).fetchone()
+                if not row or not row["sql"] or "'openrouter_ai'" in row["sql"]:
+                    return
+                before = conn.execute("SELECT COUNT(*) FROM question_cache").fetchone()[0]
+                conn.execute("BEGIN IMMEDIATE;")
+                try:
+                    conn.execute(
+                        """
+                        CREATE TABLE question_cache_new (
+                            id INTEGER PRIMARY KEY AUTOINCREMENT,
+                            content_hash TEXT NOT NULL,
+                            difficulty TEXT NOT NULL CHECK (difficulty IN ('easy', 'medium', 'hard')),
+                            topic_focus_norm TEXT NOT NULL DEFAULT '',
+                            source TEXT NOT NULL CHECK (source IN ('openrouter_ai', 'gemini_ai', 'local_ai')),
+                            model_name TEXT NOT NULL,
+                            stem_hash TEXT NOT NULL,
+                            question_text TEXT NOT NULL,
+                            options_json TEXT NOT NULL,
+                            correct_index INTEGER NOT NULL CHECK (correct_index BETWEEN 0 AND 3),
+                            explanation TEXT,
+                            topic TEXT,
+                            hit_count INTEGER NOT NULL DEFAULT 0,
+                            created_at TEXT NOT NULL,
+                            UNIQUE (content_hash, difficulty, topic_focus_norm, source, stem_hash)
+                        )
+                        """
+                    )
+                    conn.execute(
+                        """
+                        INSERT INTO question_cache_new (
+                            id, content_hash, difficulty, topic_focus_norm, source,
+                            model_name, stem_hash, question_text, options_json,
+                            correct_index, explanation, topic, hit_count, created_at
+                        )
+                        SELECT
+                            id, content_hash, difficulty, topic_focus_norm, source,
+                            model_name, stem_hash, question_text, options_json,
+                            correct_index, explanation, topic, hit_count, created_at
+                        FROM question_cache
+                        """
+                    )
+                    conn.execute("DROP TABLE question_cache;")
+                    conn.execute("ALTER TABLE question_cache_new RENAME TO question_cache;")
+                    conn.execute(
+                        "CREATE INDEX IF NOT EXISTS idx_qcache_lookup "
+                        "ON question_cache(content_hash, difficulty, topic_focus_norm, source);"
+                    )
+                    after = conn.execute("SELECT COUNT(*) FROM question_cache").fetchone()[0]
+                    if after != before:
+                        raise RuntimeError("question_cache migration count mismatch; rolling back.")
+                    conn.execute("COMMIT;")
+                except Exception:
+                    if conn.in_transaction:
+                        conn.execute("ROLLBACK;")
+                    raise
+            finally:
+                conn.close()
+
+    def _migrate_studio_artifact_types(self) -> None:
+        """Non-destructively widen studio_artifacts.artifact_type CHECK for new Studio tools."""
+        with self._write_lock:
+            conn = self._open_connection()
+            try:
+                row = conn.execute(
+                    "SELECT sql FROM sqlite_master WHERE type='table' AND name='studio_artifacts'"
+                ).fetchone()
+                if not row or not row["sql"] or "'mindmap'" in row["sql"]:
+                    return
+                before = conn.execute("SELECT COUNT(*) FROM studio_artifacts").fetchone()[0]
+                conn.execute("PRAGMA foreign_keys = OFF;")
+                conn.execute("BEGIN IMMEDIATE;")
+                try:
+                    conn.execute(
+                        """
+                        CREATE TABLE studio_artifacts_new (
+                            id INTEGER PRIMARY KEY AUTOINCREMENT,
+                            user_id INTEGER NOT NULL,
+                            notebook_id INTEGER NOT NULL,
+                            artifact_type TEXT NOT NULL CHECK (artifact_type IN ('summary', 'notes', 'topics', 'flashcards', 'mindmap', 'study_guide', 'infographic', 'presentation')),
+                            title TEXT NOT NULL,
+                            content_json TEXT NOT NULL,
+                            doc_ids_hash TEXT NOT NULL,
+                            source_provider TEXT,
+                            model_name TEXT,
+                            created_at TEXT NOT NULL,
+                            FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE,
+                            FOREIGN KEY (notebook_id) REFERENCES notebooks (id) ON DELETE CASCADE
+                        )
+                        """
+                    )
+                    conn.execute(
+                        """
+                        INSERT INTO studio_artifacts_new (
+                            id, user_id, notebook_id, artifact_type, title,
+                            content_json, doc_ids_hash, source_provider, model_name, created_at
+                        )
+                        SELECT
+                            id, user_id, notebook_id, artifact_type, title,
+                            content_json, doc_ids_hash, source_provider, model_name, created_at
+                        FROM studio_artifacts
+                        """
+                    )
+                    conn.execute("DROP TABLE studio_artifacts;")
+                    conn.execute("ALTER TABLE studio_artifacts_new RENAME TO studio_artifacts;")
+                    conn.execute(
+                        "CREATE INDEX IF NOT EXISTS idx_studio_lookup ON studio_artifacts(user_id, notebook_id, artifact_type, doc_ids_hash);"
+                    )
+                    after = conn.execute("SELECT COUNT(*) FROM studio_artifacts").fetchone()[0]
+                    if after != before:
+                        raise RuntimeError("studio_artifacts migration count mismatch; rolling back.")
+                    conn.execute("COMMIT;")
+                except Exception:
+                    if conn.in_transaction:
+                        conn.execute("ROLLBACK;")
+                    raise
+                finally:
+                    conn.execute("PRAGMA foreign_keys = ON;")
+            finally:
+                conn.close()
 
     def _migrate_quizzes_source_check(self) -> None:
-        """Non-destructively widen quizzes.source CHECK to allow 'local_ai'."""
+        """Non-destructively widen quizzes.source CHECK to allow 'openrouter_ai' and 'local_ai'."""
         with self._write_lock:
             conn = self._open_connection()
             try:
                 row = conn.execute(
                     "SELECT sql FROM sqlite_master WHERE type='table' AND name='quizzes'"
                 ).fetchone()
-                if not row or not row["sql"] or "'local_ai'" in row["sql"]:
+                if not row or not row["sql"] or "'openrouter_ai'" in row["sql"]:
                     return
 
                 before_quizzes = conn.execute("SELECT COUNT(*) FROM quizzes").fetchone()[0]
@@ -370,7 +587,7 @@ class Database:
                             difficulty TEXT NOT NULL CHECK (difficulty IN ('easy', 'medium', 'hard')),
                             question_count INTEGER NOT NULL,
                             time_limit_minutes INTEGER NOT NULL,
-                            source TEXT NOT NULL CHECK (source IN ('gemini_ai', 'local_ai', 'sample_preview')),
+                            source TEXT NOT NULL CHECK (source IN ('openrouter_ai', 'gemini_ai', 'local_ai', 'sample_preview')),
                             model_name TEXT,
                             created_at TEXT NOT NULL,
                             FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE,
@@ -634,6 +851,7 @@ class Database:
         page_count: Optional[int],
         extracted_text: str,
         sha256_hash: str,
+        notebook_id: Optional[int] = None,
     ) -> int:
         char_count = len(extracted_text)
         word_count = len(extracted_text.split())
@@ -643,13 +861,14 @@ class Database:
             cur = conn.execute(
                 """
                 INSERT INTO documents (
-                    user_id, filename, file_type, file_size_bytes, page_count,
+                    user_id, notebook_id, filename, file_type, file_size_bytes, page_count,
                     char_count, word_count, sha256_hash, extracted_text, uploaded_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     user_id,
+                    notebook_id,
                     filename,
                     file_type,
                     file_size_bytes,
@@ -661,34 +880,72 @@ class Database:
                     now,
                 ),
             )
+            if notebook_id is not None:
+                conn.execute(
+                    "UPDATE notebooks SET updated_at = ? WHERE id = ? AND user_id = ?",
+                    (now, notebook_id, user_id),
+                )
             return int(cur.lastrowid)
 
         return self._run_write(_insert)
 
     def get_user_documents(
-        self, user_id: int, include_text: bool = True
+        self,
+        user_id: int,
+        include_text: bool = True,
+        notebook_id: Optional[int] = None,
+        include_unassigned: bool = True,
     ) -> List[Dict[str, Any]]:
-        """Return documents belonging to a user.
+        """Return documents belonging to a user, optionally filtered by notebook.
 
         Set ``include_text=False`` for selectors/listings to reduce memory usage
         when multiple students upload large PDFs.
         """
         cols = (
-            "id, user_id, filename, file_type, file_size_bytes, page_count, "
+            "id, user_id, notebook_id, filename, file_type, file_size_bytes, page_count, "
             "char_count, word_count, sha256_hash, extracted_text, uploaded_at"
             if include_text
-            else "id, user_id, filename, file_type, file_size_bytes, page_count, "
+            else "id, user_id, notebook_id, filename, file_type, file_size_bytes, page_count, "
             "char_count, word_count, sha256_hash, uploaded_at"
         )
+        params: List[Any] = [user_id]
+        nb_clause = ""
+        if notebook_id is not None:
+            if include_unassigned:
+                nb_clause = "AND (notebook_id = ? OR notebook_id IS NULL)"
+            else:
+                nb_clause = "AND notebook_id = ?"
+            params.append(int(notebook_id))
         with self.connect() as conn:
             rows = conn.execute(
                 f"""
                 SELECT {cols}
                 FROM documents
-                WHERE user_id = ?
+                WHERE user_id = ? {nb_clause}
                 ORDER BY uploaded_at DESC, id DESC
                 """,
-                (user_id,),
+                params,
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_documents_by_ids(
+        self, user_id: int, document_ids: List[int]
+    ) -> List[Dict[str, Any]]:
+        """Fetch full text for a specific set of user-owned document IDs."""
+        clean_ids = [int(i) for i in document_ids if i is not None]
+        if not clean_ids:
+            return []
+        placeholders = ",".join("?" for _ in clean_ids)
+        with self.connect() as conn:
+            rows = conn.execute(
+                f"""
+                SELECT id, user_id, notebook_id, filename, file_type, file_size_bytes,
+                       page_count, char_count, word_count, sha256_hash, extracted_text, uploaded_at
+                FROM documents
+                WHERE user_id = ? AND id IN ({placeholders})
+                ORDER BY uploaded_at DESC, id DESC
+                """,
+                [user_id, *clean_ids],
             ).fetchall()
             return [dict(r) for r in rows]
 
@@ -1054,7 +1311,7 @@ class Database:
         questions: List[Dict[str, Any]],
     ) -> int:
         """Persist validated MCQs into the shared question pool (deduplicated)."""
-        if not questions or source not in ("gemini_ai", "local_ai"):
+        if not questions or source not in ("openrouter_ai", "gemini_ai", "local_ai"):
             return 0
         import hashlib
         import re
@@ -1196,6 +1453,293 @@ class Database:
         return self._run_write(_delete)
 
     # ------------------------------------------------------------------
+    # Notebooks, AI Chat & Learning Studio Artifacts
+    # ------------------------------------------------------------------
+    def get_or_create_default_notebook(self, user_id: int) -> Dict[str, Any]:
+        """Ensure a user always has at least one active notebook."""
+        notebooks = self.get_user_notebooks(user_id)
+        if notebooks:
+            return notebooks[0]
+        nb_id = self.create_notebook(
+            user_id=user_id,
+            title="General Study Notebook",
+            description="Your default NotebookLM-style study workspace.",
+        )
+        nb = self.get_notebook(user_id, nb_id)
+        if not nb:
+            raise RuntimeError("Failed to create default notebook.")
+        return nb
+
+    def create_notebook(
+        self, user_id: int, title: str, description: str = ""
+    ) -> int:
+        clean_title = (title or "").strip()[:80] or "Untitled Notebook"
+        clean_desc = (description or "").strip()[:240]
+        now = _utc_now()
+
+        def _insert(conn: sqlite3.Connection) -> int:
+            cur = conn.execute(
+                """
+                INSERT INTO notebooks (user_id, title, description, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (user_id, clean_title, clean_desc, now, now),
+            )
+            return int(cur.lastrowid)
+
+        return self._run_write(_insert)
+
+    def get_user_notebooks(self, user_id: int) -> List[Dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT n.*,
+                       (SELECT COUNT(*) FROM documents d WHERE d.user_id = n.user_id AND (d.notebook_id = n.id OR d.notebook_id IS NULL)) AS doc_count,
+                       (SELECT COUNT(*) FROM chat_messages c WHERE c.user_id = n.user_id AND c.notebook_id = n.id) AS message_count
+                FROM notebooks n
+                WHERE n.user_id = ?
+                ORDER BY n.updated_at DESC, n.id DESC
+                """,
+                (user_id,),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_notebook(self, user_id: int, notebook_id: int) -> Optional[Dict[str, Any]]:
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM notebooks WHERE id = ? AND user_id = ?",
+                (int(notebook_id), user_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def delete_notebook(self, user_id: int, notebook_id: int) -> bool:
+        def _del(conn: sqlite3.Connection) -> bool:
+            conn.execute(
+                "UPDATE documents SET notebook_id = NULL WHERE user_id = ? AND notebook_id = ?",
+                (user_id, int(notebook_id)),
+            )
+            cur = conn.execute(
+                "DELETE FROM notebooks WHERE id = ? AND user_id = ?",
+                (int(notebook_id), user_id),
+            )
+            return cur.rowcount > 0
+
+        return self._run_write(_del)
+
+    def add_chat_message(
+        self,
+        user_id: int,
+        notebook_id: int,
+        role: str,
+        content: str,
+        references: Optional[List[Dict[str, str]]] = None,
+        source_provider: Optional[str] = None,
+        model_name: Optional[str] = None,
+    ) -> int:
+        now = _utc_now()
+        refs_json = json.dumps(references or [], ensure_ascii=False)
+
+        def _insert(conn: sqlite3.Connection) -> int:
+            cur = conn.execute(
+                """
+                INSERT INTO chat_messages (
+                    user_id, notebook_id, role, content, references_json,
+                    source_provider, model_name, created_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    user_id,
+                    int(notebook_id),
+                    role,
+                    content,
+                    refs_json,
+                    source_provider,
+                    model_name,
+                    now,
+                ),
+            )
+            conn.execute(
+                "UPDATE notebooks SET updated_at = ? WHERE id = ? AND user_id = ?",
+                (now, int(notebook_id), user_id),
+            )
+            return int(cur.lastrowid)
+
+        return self._run_write(_insert)
+
+    def get_notebook_messages(
+        self, user_id: int, notebook_id: int, limit: int = 60
+    ) -> List[Dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT id, role, content, references_json, source_provider, model_name, created_at
+                FROM chat_messages
+                WHERE user_id = ? AND notebook_id = ?
+                ORDER BY id ASC
+                LIMIT ?
+                """,
+                (user_id, int(notebook_id), int(limit)),
+            ).fetchall()
+            return [
+                {
+                    "id": int(r["id"]),
+                    "role": r["role"],
+                    "content": r["content"],
+                    "references": json.loads(r["references_json"] or "[]"),
+                    "source_provider": r["source_provider"],
+                    "model_name": r["model_name"],
+                    "created_at": r["created_at"],
+                }
+                for r in rows
+            ]
+
+    def clear_notebook_messages(self, user_id: int, notebook_id: int) -> int:
+        def _clear(conn: sqlite3.Connection) -> int:
+            cur = conn.execute(
+                "DELETE FROM chat_messages WHERE user_id = ? AND notebook_id = ?",
+                (user_id, int(notebook_id)),
+            )
+            return cur.rowcount
+
+        return self._run_write(_clear)
+
+    def get_cached_studio_artifact(
+        self,
+        user_id: int,
+        notebook_id: int,
+        artifact_type: str,
+        doc_ids_hash: str,
+    ) -> Optional[Dict[str, Any]]:
+        with self.connect() as conn:
+            row = conn.execute(
+                """
+                SELECT * FROM studio_artifacts
+                WHERE user_id = ? AND notebook_id = ? AND artifact_type = ? AND doc_ids_hash = ?
+                ORDER BY id DESC
+                LIMIT 1
+                """,
+                (user_id, int(notebook_id), artifact_type, doc_ids_hash),
+            ).fetchone()
+            if not row:
+                return None
+            return {
+                "id": int(row["id"]),
+                "artifact_type": row["artifact_type"],
+                "title": row["title"],
+                "content": json.loads(row["content_json"]),
+                "source_provider": row["source_provider"],
+                "model_name": row["model_name"],
+                "created_at": row["created_at"],
+            }
+
+    def save_studio_artifact(
+        self,
+        user_id: int,
+        notebook_id: int,
+        artifact_type: str,
+        title: str,
+        content: Any,
+        doc_ids_hash: str,
+        source_provider: str,
+        model_name: str,
+    ) -> int:
+        now = _utc_now()
+
+        def _insert(conn: sqlite3.Connection) -> int:
+            cur = conn.execute(
+                """
+                INSERT INTO studio_artifacts (
+                    user_id, notebook_id, artifact_type, title, content_json,
+                    doc_ids_hash, source_provider, model_name, created_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    user_id,
+                    int(notebook_id),
+                    artifact_type,
+                    title.strip()[:120],
+                    json.dumps(content, ensure_ascii=False),
+                    doc_ids_hash,
+                    source_provider,
+                    model_name,
+                    now,
+                ),
+            )
+            return int(cur.lastrowid)
+
+        return self._run_write(_insert)
+
+    def update_studio_artifact_content(
+        self, user_id: int, artifact_id: int, content: Any
+    ) -> bool:
+        """Persist interactive updates (such as Flashcard Know/Need Revision status)."""
+        def _upd(conn: sqlite3.Connection) -> bool:
+            cur = conn.execute(
+                "UPDATE studio_artifacts SET content_json = ? WHERE id = ? AND user_id = ?",
+                (json.dumps(content, ensure_ascii=False), int(artifact_id), user_id),
+            )
+            return cur.rowcount > 0
+
+        return self._run_write(_upd)
+
+    def get_user_studio_artifacts(
+        self, user_id: int, limit: int = 12
+    ) -> List[Dict[str, Any]]:
+        """List saved Learning Studio items belonging directly to a student account."""
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT id, artifact_type, title, content_json, source_provider, model_name, created_at
+                FROM studio_artifacts
+                WHERE user_id = ?
+                ORDER BY id DESC
+                LIMIT ?
+                """,
+                (user_id, int(limit)),
+            ).fetchall()
+            return [
+                {
+                    "id": int(r["id"]),
+                    "artifact_type": r["artifact_type"],
+                    "title": r["title"],
+                    "content": json.loads(r["content_json"]),
+                    "source_provider": r["source_provider"],
+                    "model_name": r["model_name"],
+                    "created_at": r["created_at"],
+                }
+                for r in rows
+            ]
+
+    def get_notebook_studio_artifacts(
+        self, user_id: int, notebook_id: int, limit: int = 12
+    ) -> List[Dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT id, artifact_type, title, content_json, source_provider, model_name, created_at
+                FROM studio_artifacts
+                WHERE user_id = ? AND notebook_id = ?
+                ORDER BY id DESC
+                LIMIT ?
+                """,
+                (user_id, int(notebook_id), int(limit)),
+            ).fetchall()
+            return [
+                {
+                    "id": int(r["id"]),
+                    "artifact_type": r["artifact_type"],
+                    "title": r["title"],
+                    "content": json.loads(r["content_json"]),
+                    "source_provider": r["source_provider"],
+                    "model_name": r["model_name"],
+                    "created_at": r["created_at"],
+                }
+                for r in rows
+            ]
+
+    # ------------------------------------------------------------------
     # Dashboard Analytics
     # ------------------------------------------------------------------
     def get_dashboard_stats(self, user_id: int) -> Dict[str, Any]:
@@ -1243,3 +1787,132 @@ class Database:
                 "total_correct": int(att_row["total_correct"]),
                 "recent_attempts": [dict(r) for r in recent_attempts],
             }
+
+    def get_user_theme(self, user_id: int) -> str:
+        """Return persisted UI theme preference ('dark' or 'light') for a user."""
+        with self.connect(write=False) as conn:
+            row = conn.execute(
+                "SELECT theme_preference FROM users WHERE id = ?",
+                (user_id,),
+            ).fetchone()
+        if row and row["theme_preference"] in ("dark", "light"):
+            return str(row["theme_preference"])
+        return "dark"
+
+    def update_user_theme(self, user_id: int, theme: str) -> str:
+        """Persist UI theme preference ('dark' or 'light') for a user."""
+        clean = "light" if str(theme).strip().lower() == "light" else "dark"
+
+        def _op(conn: sqlite3.Connection) -> str:
+            conn.execute(
+                "UPDATE users SET theme_preference = ? WHERE id = ?",
+                (clean, user_id),
+            )
+            return clean
+
+        return self._run_write(_op)
+
+    def get_user_theme_config(self, user_id: int) -> Dict[str, Any]:
+        """Return full persisted theme config (mode, preset, custom colors) for a user."""
+        with self.connect(write=False) as conn:
+            row = conn.execute(
+                "SELECT theme_preference, theme_preset, theme_custom_json FROM users WHERE id = ?",
+                (user_id,),
+            ).fetchone()
+        mode = "dark"
+        preset = "ocean_blue"
+        custom: Dict[str, str] = {}
+        if row:
+            if row["theme_preference"] in ("dark", "light"):
+                mode = str(row["theme_preference"])
+            if row["theme_preset"]:
+                preset = str(row["theme_preset"])
+            if row["theme_custom_json"]:
+                try:
+                    parsed = json.loads(row["theme_custom_json"])
+                    if isinstance(parsed, dict):
+                        custom = {
+                            k: str(v)
+                            for k, v in parsed.items()
+                            if k in ("primary", "secondary", "button", "highlight")
+                            and isinstance(v, str)
+                            and v.startswith("#")
+                            and len(v) in (4, 7)
+                        }
+                except Exception:
+                    custom = {}
+        return {"mode": mode, "preset": preset, "custom": custom}
+
+    def update_user_theme_config(
+        self,
+        user_id: int,
+        mode: Optional[str] = None,
+        preset: Optional[str] = None,
+        custom: Optional[Dict[str, str]] = None,
+        clear_custom: bool = False,
+    ) -> Dict[str, Any]:
+        """Persist a student's theme mode, preset, and/or custom accent colors independently."""
+        current = self.get_user_theme_config(user_id)
+        new_mode = (
+            ("light" if str(mode).strip().lower() == "light" else "dark")
+            if mode is not None
+            else current["mode"]
+        )
+        new_preset = str(preset).strip().lower() if preset is not None else current["preset"]
+        if clear_custom:
+            new_custom: Dict[str, str] = {}
+        elif custom is not None:
+            new_custom = {
+                k: str(v).strip()
+                for k, v in custom.items()
+                if k in ("primary", "secondary", "button", "highlight")
+                and isinstance(v, str)
+                and v.strip().startswith("#")
+                and len(v.strip()) in (4, 7)
+            }
+        else:
+            new_custom = current["custom"]
+
+        custom_json = json.dumps(new_custom) if new_custom else None
+
+        def _op(conn: sqlite3.Connection) -> Dict[str, Any]:
+            conn.execute(
+                "UPDATE users SET theme_preference = ?, theme_preset = ?, theme_custom_json = ? WHERE id = ?",
+                (new_mode, new_preset, custom_json, user_id),
+            )
+            return {"mode": new_mode, "preset": new_preset, "custom": new_custom}
+
+        return self._run_write(_op)
+
+    def get_topic_performance(self, user_id: int) -> List[Dict[str, Any]]:
+        """Return per-topic accuracy across a user's completed quiz attempts (weakest first)."""
+        with self.connect(write=False) as conn:
+            rows = conn.execute(
+                """
+                SELECT COALESCE(NULLIF(TRIM(q.topic), ''), 'General') AS topic,
+                       COUNT(*) AS total,
+                       SUM(CASE WHEN aa.is_correct = 1 THEN 1 ELSE 0 END) AS correct
+                FROM attempt_answers aa
+                JOIN attempts a ON a.id = aa.attempt_id
+                JOIN questions q ON q.id = aa.question_id
+                WHERE a.user_id = ?
+                GROUP BY COALESCE(NULLIF(TRIM(q.topic), ''), 'General')
+                ORDER BY (CAST(SUM(CASE WHEN aa.is_correct = 1 THEN 1 ELSE 0 END) AS FLOAT) / COUNT(*)) ASC,
+                         COUNT(*) DESC
+                """,
+                (user_id,),
+            ).fetchall()
+        results: List[Dict[str, Any]] = []
+        for r in rows:
+            total = int(r["total"])
+            correct = int(r["correct"])
+            acc = round((correct / total) * 100.0, 1) if total else 0.0
+            results.append(
+                {
+                    "topic": str(r["topic"]),
+                    "correct": correct,
+                    "total": total,
+                    "accuracy": acc,
+                }
+            )
+        return results

@@ -17,7 +17,11 @@ load_dotenv(dotenv_path=ENV_PATH, override=False)
 
 APP_NAME = "QUIZ AI"
 APP_TAGLINE = "AI-Based Automatic Quiz Generation System"
+DEFAULT_OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
+DEFAULT_OPENROUTER_MODEL = "prime-intellect/intellect-4:free"
 DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
+DEFAULT_AI_PROVIDER_MODE = "auto"
+VALID_AI_PROVIDER_MODES = ("auto", "gemini", "openrouter", "local")
 SUPPORTED_EXTENSIONS = (".pdf", ".txt")
 MAX_UPLOAD_SIZE_MB = 15
 MAX_UPLOAD_SIZE_BYTES = MAX_UPLOAD_SIZE_MB * 1024 * 1024
@@ -29,6 +33,7 @@ MIN_QUESTIONS = 3
 MAX_QUESTIONS = 15
 DEFAULT_QUESTIONS = 5
 
+SOURCE_OPENROUTER = "openrouter_ai"
 SOURCE_GEMINI = "gemini_ai"
 SOURCE_LOCAL = "local_ai"
 SOURCE_SAMPLE = "sample_preview"
@@ -52,6 +57,7 @@ DEFAULT_REQUEST_TIMEOUT_SECONDS = 45
 
 _PLACEHOLDER_KEYS = {
     "",
+    "your_openrouter_api_key_here",
     "your_gemini_api_key_here",
     "your_api_key_here",
     "replace_with_your_key",
@@ -107,6 +113,36 @@ def get_db_path() -> Path:
         return path
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     return DATA_DIR / "quiz_ai.db"
+
+
+def get_openrouter_api_key() -> str:
+    """Return the configured OpenRouter API key, or empty string if unset/placeholder."""
+    key = os.getenv("OPENROUTER_API_KEY", "").strip()
+    if key.lower() in _PLACEHOLDER_KEYS and ENV_PATH.exists():
+        load_dotenv(dotenv_path=ENV_PATH, override=True)
+        key = os.getenv("OPENROUTER_API_KEY", "").strip()
+    if key.lower() in _PLACEHOLDER_KEYS:
+        key = _read_st_secret("OPENROUTER_API_KEY")
+    if key.lower() in _PLACEHOLDER_KEYS:
+        return ""
+    return key
+
+
+def get_openrouter_model() -> str:
+    """Return the configured OpenRouter model name."""
+    model = _get_setting("OPENROUTER_MODEL", DEFAULT_OPENROUTER_MODEL)
+    return model or DEFAULT_OPENROUTER_MODEL
+
+
+def get_openrouter_base_url() -> str:
+    """Return the configured OpenRouter API base URL."""
+    url = _get_setting("OPENROUTER_BASE_URL", DEFAULT_OPENROUTER_BASE_URL).rstrip("/")
+    return url or DEFAULT_OPENROUTER_BASE_URL
+
+
+def is_openrouter_configured() -> bool:
+    """Return True when a non-placeholder OpenRouter API key is configured."""
+    return bool(get_openrouter_api_key())
 
 
 def get_gemini_api_key() -> str:
@@ -189,3 +225,24 @@ def get_local_ai_config() -> dict:
 def is_gemini_configured() -> bool:
     """Return True when a non-placeholder Gemini API key is configured."""
     return bool(get_gemini_api_key())
+
+
+def get_ai_provider_mode() -> str:
+    """Return default AI provider mode from AI_PROVIDER_MODE env var (auto|gemini|openrouter|local)."""
+    mode = _get_setting("AI_PROVIDER_MODE", DEFAULT_AI_PROVIDER_MODE).lower()
+    if mode not in VALID_AI_PROVIDER_MODES:
+        return DEFAULT_AI_PROVIDER_MODE
+    return mode
+
+
+def get_openrouter_timeout_seconds() -> int:
+    """Return timeout in seconds for OpenRouter requests."""
+    rl = get_rate_limit_config()
+    default_timeout = max(45, rl["request_timeout_seconds"])
+    return _get_int_setting("OPENROUTER_REQUEST_TIMEOUT_SECONDS", default_timeout, minimum=5)
+
+
+def get_ai_log_path() -> Path:
+    """Return local path for safe AI request logs (excluded from git via data/)."""
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    return DATA_DIR / "ai_requests.log"

@@ -141,7 +141,7 @@ def render_quiz_page(db: Database, user: dict) -> None:
                     {source_badge_html(chosen['source'])}
                 </div>
                 <h3>{html.escape(chosen['title'])}</h3>
-                <p style="color:#475569; margin:0.5rem 0 0 0; font-size:0.93rem;">
+                <p style="color:var(--body); margin:0.5rem 0 0 0; font-size:0.93rem;">
                     <strong>{len(chosen['questions'])}</strong> multiple-choice questions &nbsp;·&nbsp;
                     <strong>{chosen['time_limit_minutes']} minute(s)</strong> time limit &nbsp;·&nbsp;
                     Auto-submits when the timer reaches 00:00.
@@ -188,7 +188,7 @@ def render_quiz_page(db: Database, user: dict) -> None:
                 {source_badge_html(quiz['source'])}
                 <span class="badge badge-topic">{html.escape(current_q['topic'])}</span>
             </div>
-            <h2 style="margin:0; color:#0F2942; font-size:1.45rem;">{html.escape(quiz['title'])}</h2>
+            <h2 style="margin:0; color:var(--heading); font-size:1.4rem;">{html.escape(quiz['title'])}</h2>
             """,
             unsafe_allow_html=True,
         )
@@ -227,7 +227,7 @@ def render_quiz_page(db: Database, user: dict) -> None:
         st.caption(f"**Question {current_idx + 1} of {total}**")
     with p2:
         st.markdown(
-            f"<div style='text-align:right; font-size:0.84rem; color:#475569;'>"
+            f"<div style='text-align:right; font-size:0.84rem; color:var(--body);'>"
             f"Answered: <strong>{answered_count}/{total}</strong></div>",
             unsafe_allow_html=True,
         )
@@ -236,7 +236,7 @@ def render_quiz_page(db: Database, user: dict) -> None:
     st.markdown(
         f"""
         <div class="q-card">
-            <div style="font-size:0.8rem; font-weight:700; color:#0284C7; text-transform:uppercase; letter-spacing:0.05em;">
+            <div style="font-size:0.76rem; font-weight:700; color:var(--accent-text); text-transform:uppercase; letter-spacing:0.06em;">
                 Question {current_idx + 1}
             </div>
             <h3>{html.escape(current_q['question'])}</h3>

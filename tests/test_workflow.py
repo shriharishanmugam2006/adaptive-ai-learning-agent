@@ -35,7 +35,7 @@ from src.api_manager import (
     rate_limiter,
     validate_generation_request,
 )
-from src.config import GOOGLE_NO_PASSWORD_SENTINEL, SAMPLE_DOCS_DIR, SOURCE_GEMINI, SOURCE_LOCAL, SOURCE_SAMPLE
+from src.config import GOOGLE_NO_PASSWORD_SENTINEL, SAMPLE_DOCS_DIR, SOURCE_GEMINI, SOURCE_LOCAL, SOURCE_OPENROUTER, SOURCE_SAMPLE
 from src.database import Database
 from src.document_processor import (
     DocumentProcessingError,
@@ -45,8 +45,33 @@ from src.document_processor import (
 from src.job_queue import FairQuizJobQueue
 from src.local_ai import LocalAIUnavailableError, generate_quiz_with_local_ai, get_local_ai_status
 from src.oauth_auth import extract_google_claims, get_google_oauth_status
-from src.provider_manager import PROVIDER_AUTO, PROVIDER_LOCAL, generate_quiz
+from src.openrouter_ai import OpenRouterChatAdapter, _clean_json_text, _format_openrouter_http_error, generate_quiz_with_openrouter
+from src.provider_manager import PROVIDER_AUTO, PROVIDER_LOCAL, PROVIDER_OPENROUTER, generate_quiz
 from src.sample_data import get_sample_preview_questions
+from src.studio_ai import (
+    FlashcardItem,
+    FlashcardsPayload,
+    InfographicPayload,
+    InfographicStep,
+    ComparisonPair,
+    MindMapBranch,
+    MindMapPayload,
+    PresentationPayload,
+    SlideItem,
+    DefinitionItem,
+    StudyGuidePayload,
+    answer_document_question,
+    generate_studio_artifact,
+    get_suggested_questions,
+)
+from src.studio_renderers import (
+    build_infographic_html,
+    build_mindmap_markdown,
+    build_mindmap_svg,
+    build_presentation_html,
+    build_presentation_markdown,
+    build_study_guide_markdown,
+)
 from src.security import (
     hash_password,
     validate_login,
@@ -339,6 +364,7 @@ def test_end_to_end_streamlit_app_workflow(tmp_path: Path, monkeypatch: pytest.M
     import src.config as cfg
 
     monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "e2e_quiz_ai.db"))
+    monkeypatch.setenv("OPENROUTER_API_KEY", "")
     monkeypatch.setenv("GEMINI_API_KEY", "")
     monkeypatch.setattr(cfg, "ENV_PATH", tmp_path / "no_env_file")
 
@@ -365,8 +391,10 @@ def test_end_to_end_streamlit_app_workflow(tmp_path: Path, monkeypatch: pytest.M
     assert not at.exception
     assert at.session_state["selected_doc_id"] is not None
 
-    # 3. Navigate to AI Quiz Generator and verify Sample Preview works cleanly
-    at.button(key="nav_generate").click().run()
+    # 3. Navigate to AI Quiz Generator via Learning Studio hub and verify Sample Preview works cleanly
+    at.button(key="nav_studio").click().run()
+    assert not at.exception
+    at.button(key="hub_quiz").click().run()
     assert not at.exception
     at.button(key="btn_generate_ai")  # button exists and is disabled without API key
     assert at.button(key="btn_generate_ai").disabled
@@ -1029,6 +1057,7 @@ def test_local_ai_generation_and_auto_fallback(monkeypatch: pytest.MonkeyPatch) 
     assert local_res["fallback_used"] is False
 
     # Auto mode falls back transparently to Local AI when Gemini hits QuotaExceededError
+    monkeypatch.setattr(pm, "is_openrouter_configured", lambda: False)
     monkeypatch.setattr(pm, "is_gemini_configured", lambda: True)
 
     def _raise_quota(*args: Any, **kwargs: Any) -> dict:
@@ -1052,6 +1081,7 @@ def test_local_ai_generation_and_auto_fallback(monkeypatch: pytest.MonkeyPatch) 
 def test_provider_manager_never_fakes_when_all_down(monkeypatch: pytest.MonkeyPatch) -> None:
     import src.provider_manager as pm
 
+    monkeypatch.setattr(pm, "is_openrouter_configured", lambda: False)
     monkeypatch.setattr(pm, "is_gemini_configured", lambda: False)
     monkeypatch.setattr(
         pm,
@@ -1350,6 +1380,743 @@ def test_fair_background_queue_and_15_students_api_savings(
     assert api_monitor.snapshot()["estimated_api_calls_saved"] == 14
     # Cross-user job isolation check
     assert queue.get_job(j0["job_id"], users[1][0]["id"]) is None
+
+
+# ----------------------------------------------------------------------
+# 11. NotebookLM Workspace: Notebooks, AI Chat & Learning Studio Tools
+# ----------------------------------------------------------------------
+def test_notebooks_chat_isolation_and_suggestions(tmp_path: Path) -> None:
+    db = Database(db_path=tmp_path / "nb_chat.db")
+    _, _, u1 = db.create_user("Maya", "maya_nb", "maya@college.edu", "Study2026")
+    _, _, u2 = db.create_user("Rohan", "rohan_nb", "rohan@college.edu", "Study2026")
+    assert u1 and u2
+
+    nb1 = db.get_or_create_default_notebook(u1["id"])
+    nb2_id = db.create_notebook(u1["id"], "OS Unit 1", "Operating systems notes")
+    assert len(db.get_user_notebooks(u1["id"])) == 2
+    # Cross-user notebook isolation
+    assert db.get_notebook(u2["id"], nb1["id"]) is None
+    assert db.get_notebook(u2["id"], nb2_id) is None
+
+    db.add_chat_message(u1["id"], nb1["id"], "user", "What is overfitting?")
+    db.add_chat_message(
+        u1["id"],
+        nb1["id"],
+        "assistant",
+        "Overfitting occurs when a model memorizes training noise [Source: ml.txt].",
+        references=[{"filename": "ml.txt", "excerpt": "Overfitting happens..."}],
+        source_provider="gemini_ai",
+        model_name="gemini-3.5-flash-lite",
+    )
+    msgs = db.get_notebook_messages(u1["id"], nb1["id"])
+    assert len(msgs) == 2 and msgs[1]["references"][0]["filename"] == "ml.txt"
+    assert db.get_notebook_messages(u2["id"], nb1["id"]) == []
+
+    sample_text = (SAMPLE_DOCS_DIR / "machine_learning_notes.txt").read_text(encoding="utf-8")
+    doc_id = db.save_document(u1["id"], "ml.txt", "txt", len(sample_text), None, sample_text, "h-ml", notebook_id=nb1["id"])
+    docs = db.get_documents_by_ids(u1["id"], [doc_id])
+    assert len(docs) == 1
+    assert db.get_documents_by_ids(u2["id"], [doc_id]) == []
+    suggestions = get_suggested_questions(docs)
+    assert len(suggestions) >= 3
+
+    assert db.clear_notebook_messages(u1["id"], nb1["id"]) == 2
+    assert db.get_notebook_messages(u1["id"], nb1["id"]) == []
+
+
+def test_studio_artifacts_flashcards_mindmap_guide_infographic_slides(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import src.studio_ai as sai
+
+    db = Database(db_path=tmp_path / "studio.db")
+    _, _, user = db.create_user("Studio User", "studio_u", "studio@college.edu", "Study2026")
+    assert user
+    nb = db.get_or_create_default_notebook(user["id"])
+    sample_text = (SAMPLE_DOCS_DIR / "machine_learning_notes.txt").read_text(encoding="utf-8")
+    doc_id = db.save_document(user["id"], "ml.txt", "txt", len(sample_text), None, sample_text, "h-s", notebook_id=nb["id"])
+    docs = db.get_documents_by_ids(user["id"], [doc_id])
+
+    calls = {"n": 0}
+
+    class _FakeStudioLLM:
+        def __init__(self, schema: Any = None) -> None:
+            self._schema = schema
+
+        def with_structured_output(self, schema: Any) -> "_FakeStudioLLM":
+            return _FakeStudioLLM(schema=schema)
+
+        def invoke(self, messages: Any) -> Any:
+            calls["n"] += 1
+            if self._schema is FlashcardsPayload:
+                return FlashcardsPayload(
+                    flashcards=[
+                        FlashcardItem(front="What is overfitting?", back="Memorizing training noise.", topic="Generalization"),
+                        FlashcardItem(front="What is F1-score?", back="Harmonic mean of precision & recall.", topic="Metrics"),
+                    ]
+                )
+            if self._schema is MindMapPayload:
+                return MindMapPayload(
+                    central_topic="Machine Learning",
+                    branches=[
+                        MindMapBranch(title="Supervised", summary="Uses labeled data.", subtopics=["Classification", "Regression"]),
+                        MindMapBranch(title="Unsupervised", summary="Finds structure.", subtopics=["Clustering", "PCA"]),
+                        MindMapBranch(title="Evaluation", summary="Measures quality.", subtopics=["F1-score", "Confusion Matrix"]),
+                        MindMapBranch(title="Regularization", summary="Controls complexity.", subtopics=["L1", "L2", "Dropout"]),
+                    ],
+                )
+            if self._schema is StudyGuidePayload:
+                return StudyGuidePayload(
+                    title="ML Study Guide",
+                    chapter_summary="Covers core paradigms, preprocessing, and evaluation.",
+                    definitions=[DefinitionItem(term="Overfitting", definition="High variance fit to noise.")],
+                    key_points=["Split train/val/test sets", "Use F1 for imbalanced classes"],
+                    important_questions=["Compare L1 and L2 regularization."],
+                    simple_explanation="Think of studying past exams by memorizing vs understanding.",
+                )
+            if self._schema is InfographicPayload:
+                return InfographicPayload(
+                    title="ML Pipeline Infographic",
+                    subtitle="From raw data to evaluation",
+                    core_concepts=["Supervised", "Unsupervised", "Reinforcement"],
+                    process_flow=[
+                        InfographicStep(step_title="Preprocess Data", detail="Clean and scale features."),
+                        InfographicStep(step_title="Train Model", detail="Fit parameters on training split."),
+                        InfographicStep(step_title="Evaluate", detail="Score on held-out test set."),
+                    ],
+                    comparisons=[
+                        ComparisonPair(concept_a="Overfitting", point_a="High variance", concept_b="Underfitting", point_b="High bias")
+                    ],
+                )
+            if self._schema is PresentationPayload:
+                return PresentationPayload(
+                    deck_title="Machine Learning Essentials",
+                    slides=[
+                        SlideItem(slide_number=1, title="Introduction", bullets=["Learns from data", "Handles unseen inputs"], visual_idea="ML Venn diagram", speaker_notes="Introduce ML clearly."),
+                        SlideItem(slide_number=2, title="Evaluation", bullets=["Accuracy", "Precision & Recall", "F1-score"], visual_idea="Confusion matrix", speaker_notes="Explain metric trade-offs."),
+                    ],
+                )
+
+            class _Resp:
+                content = "Supervised learning trains on labeled pairs [Source: ml.txt]."
+
+            return _Resp()
+
+    import src.provider_manager as pm
+
+    monkeypatch.setattr(pm, "build_llm_for_provider", lambda sk, mn=None: (_FakeStudioLLM(), "gemini-3.5-flash-lite"))
+    monkeypatch.setattr(pm, "get_ordered_provider_candidates", lambda mode=None, allow_local_fallback=True: ("auto", ["gemini_ai"]))
+    rate_limiter.reset()
+    monkeypatch.setenv("GEMINI_USER_COOLDOWN_SECONDS", "0")
+    monkeypatch.setenv("GEMINI_USER_RPM", "50")
+    monkeypatch.setenv("GEMINI_GLOBAL_RPM", "50")
+
+    # 1. Grounded AI chat
+    chat_res = answer_document_question("What is supervised learning?", docs, provider="auto", user_id=user["id"])
+    assert "labeled" in chat_res["answer"].lower() and len(chat_res["references"]) >= 1
+
+    # 2. Flashcards + persistent Know / Need Revision update
+    fc = generate_studio_artifact("flashcards", docs, nb["id"], user["id"], db)
+    assert fc["cached"] is False and len(fc["content"]) == 2
+    fc["content"][0]["status"] = "know"
+    fc["content"][1]["status"] = "revise"
+    assert db.update_studio_artifact_content(user["id"], fc["id"], fc["content"])
+    fc_cached = generate_studio_artifact("flashcards", docs, nb["id"], user["id"], db)
+    assert fc_cached["cached"] is True
+    assert fc_cached["content"][0]["status"] == "know"
+    assert fc_cached["content"][1]["status"] == "revise"
+
+    # 3. Mind Map + SVG / Markdown export
+    mm = generate_studio_artifact("mindmap", docs, nb["id"], user["id"], db)
+    assert "<svg" in build_mindmap_svg(mm["content"])
+    assert "Machine Learning" in build_mindmap_markdown(mm["content"])
+
+    # 4. Study Guide + Markdown export
+    sg = generate_studio_artifact("study_guide", docs, nb["id"], user["id"], db)
+    assert "## Important Definitions" in build_study_guide_markdown(sg["content"])
+
+    # 5. Infographic + standalone HTML export
+    inf = generate_studio_artifact("infographic", docs, nb["id"], user["id"], db)
+    inf_html = build_infographic_html(inf["content"], standalone=True)
+    assert "<!doctype html>" in inf_html and "Process Flow" in inf_html
+
+    # 6. Presentation + HTML / Markdown slide deck export
+    pres = generate_studio_artifact("presentation", docs, nb["id"], user["id"], db)
+    assert "Slide 1" in build_presentation_html(pres["content"])
+    assert "## Slide 1:" in build_presentation_markdown(pres["content"])
+
+    # Verify repeat flashcard load used cache (total calls = 1 chat + 5 studio = 6, NOT 7)
+    assert calls["n"] == 6
+
+
+# ----------------------------------------------------------------------
+# 12. OpenRouter Integration (Primary AI Provider)
+# ----------------------------------------------------------------------
+def test_openrouter_json_cleanup_and_error_mapping() -> None:
+    raw = '<think>internal reasoning</think>\n```json\n{"questions": [{"a": 1}]}\n```'
+    assert _clean_json_text(raw) == '{"questions": [{"a": 1}]}'
+
+    err_401 = _format_openrouter_http_error(401, "invalid key", "prime-intellect/intellect-4:free")
+    assert isinstance(err_401, QuizGenerationError) and "OPENROUTER_API_KEY" in str(err_401)
+    assert "sk-or-" not in str(err_401)
+
+    err_429_temp = _format_openrouter_http_error(429, "temporarily rate-limited upstream", "prime-intellect/intellect-4:free")
+    assert isinstance(err_429_temp, TransientAPIError)
+
+    err_429_quota = _format_openrouter_http_error(429, "insufficient credits", "prime-intellect/intellect-4:free")
+    assert isinstance(err_429_quota, QuotaExceededError)
+
+    err_404 = _format_openrouter_http_error(404, "not found", "bad/model")
+    assert "OPENROUTER_MODEL" in str(err_404)
+
+
+def test_openrouter_primary_generation_caching_and_chat(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import json
+    import httpx
+    import src.provider_manager as pm
+    import src.studio_ai as sai
+
+    quiz_cache.clear()
+    rate_limiter.reset()
+    api_monitor.reset()
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-openrouter-key-not-real")
+    monkeypatch.setenv("OPENROUTER_MODEL", "prime-intellect/intellect-4:free")
+    monkeypatch.setenv("GEMINI_USER_COOLDOWN_SECONDS", "0")
+    monkeypatch.setenv("GEMINI_USER_RPM", "20")
+    monkeypatch.setenv("GEMINI_GLOBAL_RPM", "50")
+
+    mcq_json = json.dumps(
+        {
+            "questions": [
+                {
+                    "question": "Which paradigm uses labeled training examples?",
+                    "options": ["Supervised learning", "Clustering", "PCA", "Random walk"],
+                    "correct_index": 0,
+                    "explanation": "Supervised learning trains on labeled input-output pairs.",
+                    "topic": "ML Paradigms",
+                    "difficulty": "easy",
+                },
+                {
+                    "question": "Which metric balances precision and recall?",
+                    "options": ["F1-score", "MSE", "RMSE", "R-squared"],
+                    "correct_index": 0,
+                    "explanation": "F1-score is the harmonic mean of precision and recall.",
+                    "topic": "Evaluation",
+                    "difficulty": "easy",
+                },
+                {
+                    "question": "What occurs when a model memorizes training noise?",
+                    "options": ["Overfitting", "Underfitting", "Scaling", "Imputation"],
+                    "correct_index": 0,
+                    "explanation": "Overfitting causes high train accuracy and poor validation accuracy.",
+                    "topic": "Generalization",
+                    "difficulty": "easy",
+                },
+            ]
+        }
+    )
+
+    http_calls = {"n": 0}
+
+    class _FakeORResp:
+        def __init__(self, content: str) -> None:
+            self.status_code = 200
+            self.text = ""
+            self._data = {"choices": [{"message": {"content": content}}]}
+
+        def json(self) -> dict:
+            return self._data
+
+    class _FakeORClient:
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            pass
+
+        def __enter__(self) -> "_FakeORClient":
+            return self
+
+        def __exit__(self, *args: Any) -> None:
+            return None
+
+        def post(self, url: str, headers: dict, json: dict) -> _FakeORResp:
+            http_calls["n"] += 1
+            assert url.endswith("/chat/completions")
+            assert headers["Authorization"].startswith("Bearer ")
+            if "response_format" in json:
+                return _FakeORResp(f"<think>plan</think>```json\n{mcq_json}\n```")
+            return _FakeORResp("Supervised learning learns from labeled examples [Source: ml.txt].")
+
+    monkeypatch.setattr(httpx, "Client", _FakeORClient)
+
+    db = Database(db_path=tmp_path / "openrouter.db")
+    doc_text = (SAMPLE_DOCS_DIR / "machine_learning_notes.txt").read_text(encoding="utf-8")
+
+    # Explicit OpenRouter mode + standalone OpenRouter fallback when Gemini is absent
+    monkeypatch.setattr(pm, "is_gemini_configured", lambda: False)
+    summary = pm.get_providers_summary(timeout=0.2)
+    assert summary["active_mode"] == "openrouter"
+    assert "prime-intellect/intellect-4:free" in summary["active_label"]
+
+    r1 = generate_quiz(doc_text, difficulty="easy", num_questions=3, provider=PROVIDER_OPENROUTER, user_id=701, db=db)
+    assert r1["source"] == SOURCE_OPENROUTER
+    assert r1["model_name"] == "prime-intellect/intellect-4:free"
+    assert len(r1["questions"]) == 3
+    assert http_calls["n"] == 1
+
+    # Clearing in-memory cache still serves from persistent SQLite pool (0 extra HTTP calls!)
+    quiz_cache.clear()
+    r2 = generate_quiz(doc_text, difficulty="easy", num_questions=3, provider=PROVIDER_OPENROUTER, user_id=702, db=db)
+    assert r2["cached"] is True and r2["source"] == SOURCE_OPENROUTER
+    assert http_calls["n"] == 1
+
+    # Document-based AI Chat uses OpenRouter cleanly in OpenRouter/Auto (when Gemini unset)
+    chat_res = answer_document_question(
+        "What is supervised learning?",
+        [{"filename": "ml.txt", "extracted_text": doc_text}],
+        provider="openrouter",
+        user_id=703,
+    )
+    assert chat_res["source_provider"] == "openrouter_ai"
+    assert "labeled" in chat_res["answer"].lower()
+    assert http_calls["n"] == 2
+
+
+# ----------------------------------------------------------------------
+# 11. Dark-Modern Interactive Studio Widgets & Streaming Chat Guard
+# ----------------------------------------------------------------------
+def test_flashcard_flip_and_interactive_mindmap_renderers() -> None:
+    from src.studio_renderers import build_flashcard_flip_html, build_interactive_mindmap_html
+
+    fc_html = build_flashcard_flip_html(
+        front="What is <Overfitting>?",
+        back="Memorizing training noise instead of generalizing.",
+        topic="ML Basics",
+        card_pos_label="1/6",
+        status_label="Need Revision",
+    )
+    assert "rotateY(180deg)" in fc_html
+    assert "What is &lt;Overfitting&gt;?" in fc_html
+    assert "Memorizing training noise" in fc_html
+    assert "Need Revision" in fc_html
+    assert "1/6" in fc_html
+
+    mm_html = build_interactive_mindmap_html(
+        {
+            "central_topic": "Machine Learning",
+            "branches": [
+                {"title": "Supervised", "summary": "Labeled data", "subtopics": ["Regression", "Classification"]},
+                {"title": "Unsupervised", "summary": "Unlabeled data", "subtopics": ["Clustering"]},
+            ],
+        }
+    )
+    assert "zoom" in mm_html.lower()
+    assert "Reset" in mm_html
+    assert "Machine Learning" in mm_html
+    assert "Supervised" in mm_html
+    assert "Clustering" in mm_html
+
+
+def test_openrouter_stream_strips_think_and_guards_telemetry(monkeypatch: pytest.MonkeyPatch) -> None:
+    import json
+    import httpx
+    from src.openrouter_ai import OpenRouterChatAdapter
+    from src.studio_ai import stream_guarded_chat
+
+    rate_limiter.reset()
+    api_monitor.reset()
+    monkeypatch.setenv("GEMINI_USER_COOLDOWN_SECONDS", "0")
+    monkeypatch.setenv("GEMINI_USER_RPM", "20")
+    monkeypatch.setenv("GEMINI_GLOBAL_RPM", "50")
+
+    sse_lines = [
+        'data: ' + json.dumps({"choices": [{"delta": {"content": "<think>internal"}}]}),
+        'data: ' + json.dumps({"choices": [{"delta": {"content": " reasoning</think>Hello "}}]}),
+        'data: ' + json.dumps({"choices": [{"delta": {"content": "<think>skip</think>world!"}}]}),
+        "data: [DONE]",
+    ]
+
+    class _FakeStreamResp:
+        status_code = 200
+
+        def __enter__(self) -> "_FakeStreamResp":
+            return self
+
+        def __exit__(self, *args: Any) -> None:
+            return None
+
+        def iter_lines(self):
+            for line in sse_lines:
+                yield line
+
+    class _FakeStreamClient:
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            pass
+
+        def __enter__(self) -> "_FakeStreamClient":
+            return self
+
+        def __exit__(self, *args: Any) -> None:
+            return None
+
+        def stream(self, method: str, url: str, headers: dict, json: dict) -> _FakeStreamResp:
+            assert method == "POST" and json.get("stream") is True
+            return _FakeStreamResp()
+
+    monkeypatch.setattr(httpx, "Client", _FakeStreamClient)
+
+    adapter = OpenRouterChatAdapter(model="prime-intellect/intellect-4:free", api_key="fake-key")
+    tokens = list(stream_guarded_chat(adapter, "openrouter_ai", [{"role": "user", "content": "Hi"}], user_id=88))
+    combined = "".join(tokens)
+    assert combined == "Hello world!"
+    assert "internal" not in combined
+    assert "skip" not in combined
+    snap = api_monitor.snapshot()
+    assert snap["total_requests"] == 1
+    assert snap["succeeded"] == 1
+    assert snap["active_in_flight"] == 0
+
+
+# ----------------------------------------------------------------------
+# 12. Centralized Dual-Provider Manager (Gemini Primary -> OpenRouter Fallback)
+# ----------------------------------------------------------------------
+def test_provider_manager_mode_env_and_gemini_primary(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import src.provider_manager as pm
+    from src.config import get_ai_provider_mode
+
+    monkeypatch.setenv("AI_PROVIDER_MODE", "openrouter")
+    assert get_ai_provider_mode() == "openrouter"
+    assert pm.get_effective_provider_mode(None) == "openrouter"
+    assert pm.get_effective_provider_mode("gemini") == "gemini"
+
+    monkeypatch.setenv("AI_PROVIDER_MODE", "bogus_value")
+    assert get_ai_provider_mode() == "auto"
+
+    # When BOTH Gemini and OpenRouter are configured, Gemini MUST be primary
+    monkeypatch.setenv("GEMINI_API_KEY", "test-gem-secret-key-123456")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-or-secret-key-789012")
+    monkeypatch.setenv("AI_PROVIDER_MODE", "auto")
+
+    summary = pm.get_providers_summary(timeout=0.2)
+    assert summary["active_mode"] == "gemini"
+    assert summary["gemini"]["role"] == "Primary"
+    assert summary["openrouter"]["role"] == "Automatic Fallback"
+    eff, cands = pm.get_ordered_provider_candidates("auto", allow_local_fallback=False)
+    assert eff == "auto"
+    assert cands == [SOURCE_GEMINI, SOURCE_OPENROUTER]
+
+    # Explicit single-provider selection returns ONLY that provider
+    assert pm.get_ordered_provider_candidates("gemini")[1] == [SOURCE_GEMINI]
+    assert pm.get_ordered_provider_candidates("openrouter")[1] == [SOURCE_OPENROUTER]
+
+
+def test_auto_fallback_gemini_to_openrouter_for_mcq_and_explicit_modes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import src.provider_manager as pm
+
+    pm.clear_recent_ai_logs()
+    rate_limiter.reset()
+    api_monitor.reset()
+    quiz_cache.clear()
+    monkeypatch.setenv("GEMINI_API_KEY", "secret-gem-key-abc12345")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "secret-or-key-xyz98765")
+    monkeypatch.setenv("GEMINI_USER_COOLDOWN_SECONDS", "30")  # ensures fallback skips double cooldown!
+    monkeypatch.setenv("AI_PROVIDER_MODE", "auto")
+
+    calls: List[tuple[str, bool]] = []
+    sample_qs = get_sample_preview_questions("easy", 3)
+
+    def _gem_fail(*args: Any, **kwargs: Any) -> dict:
+        calls.append(("gemini", bool(kwargs.get("_skip_rate_limit", False))))
+        raise QuotaExceededError("429 Quota exhausted for secret-gem-key-abc12345")
+
+    def _or_ok(*args: Any, **kwargs: Any) -> dict:
+        calls.append(("openrouter", bool(kwargs.get("_skip_rate_limit", False))))
+        return {
+            "questions": sample_qs,
+            "model_name": "prime-intellect/intellect-4:free",
+            "trace": ["openrouter_ok"],
+            "attempts": 1,
+            "cached": False,
+        }
+
+    monkeypatch.setattr(pm, "generate_quiz_with_gemini", _gem_fail)
+    monkeypatch.setattr(pm, "generate_quiz_with_openrouter", _or_ok)
+
+    doc_text = (SAMPLE_DOCS_DIR / "machine_learning_notes.txt").read_text(encoding="utf-8")
+
+    # Auto mode: Gemini fails with quota -> seamlessly falls back to OpenRouter
+    res = pm.generate_quiz(doc_text, difficulty="easy", num_questions=3, provider="auto", user_id=901)
+    assert res["source"] == SOURCE_OPENROUTER
+    assert res["fallback_used"] is True
+    assert calls == [("gemini", False), ("openrouter", True)]
+    assert any("provider_fallback" in s for s in res["trace"])
+
+    # Logs must record fallback AND redact API keys completely!
+    logs = pm.get_recent_ai_logs(10)
+    assert any(l["status"] == "fallback" and l["provider"] == SOURCE_GEMINI for l in logs)
+    assert any(l["status"] == "ok" and l["provider"] == SOURCE_OPENROUTER and l["fallback_used"] for l in logs)
+    assert all("secret-gem-key-abc12345" not in l["detail"] for l in logs)
+
+    # Explicit Gemini mode: MUST raise Gemini error without falling back to OpenRouter
+    calls.clear()
+    with pytest.raises(QuotaExceededError):
+        pm.generate_quiz(doc_text, difficulty="easy", num_questions=3, provider="gemini", user_id=902)
+    assert calls == [("gemini", False)]
+
+    # Explicit OpenRouter mode: MUST call OpenRouter directly without touching Gemini
+    calls.clear()
+    or_res = pm.generate_quiz(doc_text, difficulty="easy", num_questions=3, provider="openrouter", user_id=903)
+    assert or_res["source"] == SOURCE_OPENROUTER
+    assert or_res["fallback_used"] is False
+    assert calls == [("openrouter", False)]
+
+
+def test_chat_streaming_and_all_studio_tools_fallback_to_openrouter(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import src.provider_manager as pm
+    from langchain_core.messages import AIMessage
+    from src.studio_ai import (
+        FlashcardItem,
+        FlashcardsPayload,
+        InfographicPayload,
+        InfographicStep,
+        ComparisonPair,
+        MindMapBranch,
+        MindMapPayload,
+        PresentationPayload,
+        SlideItem,
+        StudyGuidePayload,
+        DefinitionItem,
+        answer_document_question,
+        generate_studio_artifact,
+        stream_chat_with_fallback,
+    )
+
+    pm.clear_recent_ai_logs()
+    rate_limiter.reset()
+    api_monitor.reset()
+    monkeypatch.setenv("GEMINI_API_KEY", "gem-key-never-leak-999")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "or-key-never-leak-888")
+    monkeypatch.setenv("GEMINI_USER_COOLDOWN_SECONDS", "30")  # verify single rate slot covers fallback
+    monkeypatch.setenv("GEMINI_USER_RPM", "20")
+    monkeypatch.setenv("GEMINI_GLOBAL_RPM", "50")
+
+    class _FailingGeminiLLM:
+        def invoke(self, messages: Any) -> Any:
+            raise TransientAPIError("503 Gemini service temporarily unavailable")
+
+        def stream(self, messages: Any):
+            raise TransientAPIError("503 Gemini stream unavailable")
+            yield ""  # pragma: no cover
+
+        def with_structured_output(self, schema: Any) -> "_FailingGeminiLLM":
+            return self
+
+    class _WorkingOpenRouterLLM:
+        def __init__(self, schema: Any = None) -> None:
+            self._schema = schema
+
+        def with_structured_output(self, schema: Any) -> "_WorkingOpenRouterLLM":
+            return _WorkingOpenRouterLLM(schema=schema)
+
+        def invoke(self, messages: Any) -> Any:
+            if self._schema is FlashcardsPayload:
+                return FlashcardsPayload(
+                    flashcards=[FlashcardItem(front="Q1", back="A1", topic="ML")]
+                )
+            if self._schema is MindMapPayload:
+                return MindMapPayload(
+                    central_topic="ML",
+                    branches=[MindMapBranch(title="Core", summary="Basics", subtopics=["Supervised"])],
+                )
+            if self._schema is StudyGuidePayload:
+                return StudyGuidePayload(
+                    title="ML Guide",
+                    chapter_summary="Summary text.",
+                    definitions=[DefinitionItem(term="ML", definition="Machine learning.")],
+                    key_points=["Point 1"],
+                    important_questions=["What is ML?"],
+                    simple_explanation="Learning from examples.",
+                )
+            if self._schema is InfographicPayload:
+                return InfographicPayload(
+                    title="ML Visual",
+                    subtitle="Overview",
+                    core_concepts=["Data"],
+                    process_flow=[InfographicStep(step_title="Train", detail="Fit model")],
+                    comparisons=[ComparisonPair(concept_a="Train", point_a="Fit", concept_b="Test", point_b="Eval")],
+                )
+            if self._schema is PresentationPayload:
+                return PresentationPayload(
+                    deck_title="ML Deck",
+                    slides=[SlideItem(slide_number=1, title="Intro", bullets=["A"], visual_idea="Chart", speaker_notes="Notes")],
+                )
+            return AIMessage(content="Grounded fallback reply [Source: ml.txt].")
+
+        def stream(self, messages: Any):
+            yield "Streamed "
+            yield "fallback reply."
+
+    def _fake_build(source_key: str, model_name: Optional[str] = None):
+        if source_key == SOURCE_GEMINI:
+            return _FailingGeminiLLM(), "gemini-3.5-flash-lite"
+        return _WorkingOpenRouterLLM(), "prime-intellect/intellect-4:free"
+
+    monkeypatch.setattr(pm, "build_llm_for_provider", _fake_build)
+    monkeypatch.setattr(pm, "get_local_ai_status", lambda timeout=0.8: {"available": False})
+
+    db = Database(db_path=tmp_path / "dual_studio.db")
+    ok, _, user = db.create_user("Dual User", "dual_u", "dual@college.edu", "Study2026")
+    assert ok and user
+    nb = db.get_or_create_default_notebook(user["id"])
+    doc_text = (SAMPLE_DOCS_DIR / "machine_learning_notes.txt").read_text(encoding="utf-8")
+    docs = [{"id": 1, "filename": "ml.txt", "extracted_text": doc_text, "sha256_hash": "abc", "char_count": len(doc_text)}]
+
+    # 1. Non-streaming AI Chat falls back cleanly
+    chat = answer_document_question("What is ML?", docs, provider="auto", user_id=101)
+    assert chat["source_provider"] == SOURCE_OPENROUTER
+    assert chat["fallback_used"] is True
+    assert "fallback reply" in chat["answer"]
+
+    # 2. Streaming AI Chat falls back cleanly
+    s_iter, meta, _ = stream_chat_with_fallback("What is ML?", docs, provider="auto", user_id=102)
+    streamed = "".join(s_iter)
+    assert streamed == "Streamed fallback reply."
+    assert meta["source_provider"] == SOURCE_OPENROUTER
+    assert meta["fallback_used"] is True
+
+    # 3. All 5 structured Learning Studio tools fall back cleanly via same provider manager
+    for tool_idx, tool in enumerate(["flashcards", "mindmap", "study_guide", "infographic", "presentation"], start=201):
+        art = generate_studio_artifact(
+            artifact_type=tool,
+            selected_docs=docs,
+            notebook_id=nb["id"],
+            user_id=user["id"],
+            db=db,
+            provider="auto",
+            bypass_cache=True,
+        )
+        # Note: use unique user cooldown check by resetting between distinct studio requests
+        rate_limiter.reset()
+        assert art["source_provider"] == SOURCE_OPENROUTER
+        assert art["fallback_used"] is True
+        assert art["cached"] is False
+
+    # Verify structured logs captured every fallback safely
+    logs = pm.get_recent_ai_logs(30)
+    features_logged = {l["feature"] for l in logs}
+    assert {"ai_chat", "flashcards", "mindmap", "study_guide", "infographic", "presentation"}.issubset(features_logged)
+    assert all("gem-key-never-leak-999" not in l["detail"] for l in logs)
+    assert all("or-key-never-leak-888" not in l["detail"] for l in logs)
+
+
+def test_startup_validation_and_both_providers_failed_message(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import src.provider_manager as pm
+
+    monkeypatch.setenv("GEMINI_API_KEY", "test-gem-val-123456")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-or-val-789012")
+    monkeypatch.setenv("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1")
+    cfg = pm.validate_ai_configuration()
+    assert cfg["valid"] is True
+    assert cfg["fallback_ready"] is True
+    assert "test-gem-val-123456" not in str(cfg)
+    assert "test-or-val-789012" not in str(cfg)
+
+    monkeypatch.setenv("OPENROUTER_BASE_URL", "invalid-url")
+    bad_cfg = pm.validate_ai_configuration()
+    assert bad_cfg["valid"] is False
+    assert any("OPENROUTER_BASE_URL" in w for w in bad_cfg["warnings"])
+
+    # Automatic mode: when BOTH Gemini and OpenRouter fail -> clear combined message
+    monkeypatch.setenv("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1")
+    monkeypatch.setattr(pm, "generate_quiz_with_gemini", lambda *a, **kw: (_ for _ in ()).throw(QuotaExceededError("Gemini 429 quota")))
+    monkeypatch.setattr(pm, "generate_quiz_with_openrouter", lambda *a, **kw: (_ for _ in ()).throw(TransientAPIError("OpenRouter 503 down")))
+    monkeypatch.setattr(pm, "get_local_ai_status", lambda timeout=0.8: {"available": False})
+
+    doc_text = (SAMPLE_DOCS_DIR / "machine_learning_notes.txt").read_text(encoding="utf-8")
+    with pytest.raises(QuizGenerationError, match="Both primary and fallback AI providers failed"):
+        pm.generate_quiz(doc_text, difficulty="easy", num_questions=3, provider="auto", user_id=950)
+
+
+def test_theme_persistence_and_dual_theme_design_tokens(tmp_path: Path) -> None:
+    from src.styles import THEMES, build_css
+    from src.studio_renderers import (
+        build_flashcard_flip_html,
+        build_infographic_html,
+        build_interactive_mindmap_html,
+        build_presentation_html,
+    )
+
+    # Exact commercial Dark & Light theme palettes
+    assert THEMES["dark"]["bg"] == "#0B1120"
+    assert THEMES["dark"]["sidebar"] == "#111827"
+    assert THEMES["dark"]["panel"] == "#151F30"
+    assert THEMES["dark"]["card"] == "#1B283A"
+    assert THEMES["dark"]["accent"] == "#7898FF"
+    assert THEMES["dark"]["btn_primary"] == "#5277C3"
+    assert THEMES["dark"]["btn_text"] == "#FFFFFF"
+
+    assert THEMES["light"]["bg"] == "#F5F7FC"
+    assert THEMES["light"]["sidebar"] == "#FFFFFF"
+    assert THEMES["light"]["accent"] == "#315EBA"
+    assert THEMES["light"]["heading"] == "#172554"
+    assert THEMES["light"]["body"] == "#263653"
+    assert THEMES["light"]["btn_primary"] == "#315EBA"
+
+    dark_css = build_css("dark")
+    light_css = build_css("light")
+    for var_name in (
+        "--bg-primary",
+        "--bg-secondary",
+        "--bg-card",
+        "--text-primary",
+        "--text-secondary",
+        "--text-muted",
+        "--border-color",
+        "--accent-color",
+        "--button-text",
+    ):
+        assert var_name in dark_css
+        assert var_name in light_css
+    assert "#0B1120" in dark_css
+    assert "#F5F7FC" in light_css
+
+    db = Database(db_path=tmp_path / "theme.db")
+    ok1, _, u1 = db.create_user("Theme One", "theme_one", "t1@college.edu", "Study2026")
+    ok2, _, u2 = db.create_user("Theme Two", "theme_two", "t2@college.edu", "Study2026")
+    assert ok1 and u1 and ok2 and u2
+    assert db.get_user_theme(u1["id"]) == "dark"
+    assert db.update_user_theme(u1["id"], "light") == "light"
+    # Isolated per student!
+    assert db.get_user_theme(u1["id"]) == "light"
+    assert db.get_user_theme(u2["id"]) == "dark"
+
+    # Weak-topic analytics query (empty safely for new user)
+    assert db.get_topic_performance(u1["id"]) == []
+
+    fc_light = build_flashcard_flip_html("Front", "Back", "ML", "1/3", "Know", theme="light")
+    assert "#172554" in fc_light
+    mm_light = build_interactive_mindmap_html(
+        {"central_topic": "AI", "branches": [{"title": "ML", "subtopics": ["Trees"]}]},
+        theme="light",
+    )
+    assert "#315EBA" in mm_light
+    inf_light = build_infographic_html({"title": "Info", "core_concepts": ["A"], "process_flow": []}, theme="light")
+    assert "#172554" in inf_light
+    pres_light = build_presentation_html({"deck_title": "Deck", "slides": []}, theme="light")
+    assert "#F5F7FC" in pres_light
+
+
+
+
+
 
 
 

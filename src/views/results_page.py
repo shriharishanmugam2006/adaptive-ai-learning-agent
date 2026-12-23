@@ -16,10 +16,13 @@ from src.database import Database
 from src.styles import (
     difficulty_badge_html,
     format_duration,
+    get_active_theme,
+    get_theme_tokens,
     render_hero,
     render_kpi_card,
     render_preview_banner,
     source_badge_html,
+    style_altair_chart,
 )
 
 OPTION_LABELS = ("A", "B", "C", "D")
@@ -121,12 +124,12 @@ def render_results_page(db: Database, user: dict) -> None:
                 {difficulty_badge_html(attempt['quiz_difficulty'])}
                 {source_badge_html(attempt['quiz_source'])}
             </div>
-            <div style="font-size:1.15rem; color:#E0F2FE; font-weight:600;">
+            <div style="font-size:1.1rem; color:var(--heading); font-weight:600;">
                 {html.escape(attempt['quiz_title'])}
             </div>
             <div class="score-hero-pct">{pct:.1f}%</div>
             <div class="score-hero-grade">{html.escape(grade)}</div>
-            <div style="font-size:0.86rem; color:#CCFBF1; margin-top:0.55rem;">
+            <div style="font-size:0.83rem; color:var(--muted); margin-top:0.55rem;">
                 Completed on {html.escape(attempt['completed_at'])} UTC{auto_note} · Evaluated locally (0 AI API calls)
             </div>
         </div>
@@ -195,6 +198,7 @@ def render_results_page(db: Database, user: dict) -> None:
                 {"Category": "Unanswered", "Count": attempt["unanswered_count"]},
             ]
         )
+        _res_t = get_theme_tokens()
         bar = (
             alt.Chart(chart_df)
             .mark_bar(cornerRadiusTopRight=6, cornerRadiusBottomRight=6)
@@ -205,7 +209,7 @@ def render_results_page(db: Database, user: dict) -> None:
                     "Category:N",
                     scale=alt.Scale(
                         domain=["Correct", "Incorrect", "Unanswered"],
-                        range=["#059669", "#DC2626", "#94A3B8"],
+                        range=[_res_t["success"], _res_t["danger"], _res_t["muted"]],
                     ),
                     legend=None,
                 ),
@@ -213,7 +217,7 @@ def render_results_page(db: Database, user: dict) -> None:
             )
             .properties(height=155)
         )
-        st.altair_chart(bar, use_container_width=True)
+        st.altair_chart(style_altair_chart(bar, get_active_theme()), use_container_width=True)
 
     with col_exp:
         st.markdown("#### Export Report")
@@ -280,16 +284,16 @@ def render_results_page(db: Database, user: dict) -> None:
                     <span class="badge badge-topic">Q{item['order']} · {html.escape(item['topic'])}</span>
                     {difficulty_badge_html(item['difficulty'])}
                 </div>
-                <div style="font-weight:700; color:#0F172A; font-size:1rem; margin-bottom:0.5rem;">
+                <div style="font-weight:600; color:var(--heading); font-size:0.97rem; margin-bottom:0.48rem;">
                     {html.escape(item['question'])}
                 </div>
-                <div style="font-size:0.9rem; color:#334155; margin-bottom:0.2rem;">
+                <div style="font-size:0.88rem; color:var(--body); margin-bottom:0.2rem;">
                     <strong>Your Answer:</strong> {user_ans}
                 </div>
-                <div style="font-size:0.9rem; color:#065F46; margin-bottom:0.35rem;">
+                <div style="font-size:0.88rem; color:var(--success-text); margin-bottom:0.35rem;">
                     <strong>Correct Answer:</strong> {correct_ans}
                 </div>
-                <div style="font-size:0.86rem; color:#475569; background:#F8FAFC; border-radius:8px; padding:0.55rem 0.75rem;">
+                <div style="font-size:0.84rem; color:var(--body); background:var(--panel); border:1px solid var(--border); border-radius:8px; padding:0.55rem 0.75rem;">
                     <strong>Explanation:</strong> {html.escape(item['explanation'])}
                 </div>
             </div>

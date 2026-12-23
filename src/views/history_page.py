@@ -12,8 +12,11 @@ from src.database import Database
 from src.styles import (
     difficulty_badge_html,
     format_duration,
+    get_active_theme,
+    get_theme_tokens,
     render_hero,
     source_badge_html,
+    style_altair_chart,
 )
 
 
@@ -47,9 +50,10 @@ def render_history_page(db: Database, user: dict) -> None:
     with f3:
         source_filter = st.selectbox(
             "Source",
-            options=["All", "gemini_ai", "local_ai", "sample_preview"],
+            options=["All", "openrouter_ai", "gemini_ai", "local_ai", "sample_preview"],
             format_func=lambda x: {
                 "All": "All Sources",
+                "openrouter_ai": "OpenRouter AI",
                 "gemini_ai": "Gemini AI",
                 "local_ai": "Local AI",
                 "sample_preview": "Sample Preview",
@@ -93,17 +97,45 @@ def render_history_page(db: Database, user: dict) -> None:
         ]
     )
     st.markdown("#### Score History Trend")
+    _th = get_active_theme()
+    _tk = get_theme_tokens(_th)
     line_chart = (
         alt.Chart(chart_df)
-        .mark_line(color="#0284C7", strokeWidth=3, point={"color": "#0D9488", "size": 75, "filled": True})
+        .mark_line(color=_tk["accent"], strokeWidth=2.5, point={"color": _tk["secondary"], "size": 65, "filled": True})
         .encode(
-            x=alt.X("Attempt:N", sort=None, axis=alt.Axis(title=None)),
+            x=alt.X("Attempt:N", sort=None, axis=alt.Axis(title=None, labelAngle=0)),
             y=alt.Y("Score (%):Q", scale=alt.Scale(domain=[0, 100])),
             tooltip=["Quiz:N", "Difficulty:N", "Score (%):Q", "Date:N"],
         )
         .properties(height=230)
     )
-    st.altair_chart(line_chart, use_container_width=True)
+    st.altair_chart(style_altair_chart(line_chart, _th), use_container_width=True)
+
+    # Weak-topic identification (computed locally from SQLite attempt answers)
+    topic_stats = db.get_topic_performance(user["id"]) if hasattr(db, "get_topic_performance") else []
+    if topic_stats:
+        st.markdown("#### Topic Accuracy & Weak Areas")
+        tcols = st.columns(min(3, len(topic_stats)), gap="small")
+        for idx, tp in enumerate(topic_stats[:6]):
+            with tcols[idx % len(tcols)]:
+                badge_cls = (
+                    "badge-hard" if tp["accuracy"] < 55 else ("badge-sample" if tp["accuracy"] < 80 else "badge-easy")
+                )
+                label = "Needs Review" if tp["accuracy"] < 55 else ("Developing" if tp["accuracy"] < 80 else "Strong")
+                st.markdown(
+                    f"""
+                    <div class="info-card" style="padding:0.75rem 0.9rem; margin-bottom:0.45rem;">
+                        <div style="display:flex; justify-content:space-between; align-items:center; gap:0.4rem;">
+                            <span style="font-weight:600; color:var(--heading); font-size:0.84rem;">{html.escape(tp['topic'])}</span>
+                            <span class="badge {badge_cls}" style="margin:0;">{label}</span>
+                        </div>
+                        <div style="font-size:0.76rem; color:var(--text-muted); margin-top:0.25rem;">
+                            {tp['correct']}/{tp['total']} correct ({tp['accuracy']:.1f}%)
+                        </div>
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
+                )
 
     st.markdown("#### Saved Attempts")
     for att in filtered:
@@ -113,16 +145,16 @@ def render_history_page(db: Database, user: dict) -> None:
             st.markdown(
                 f"""
                 <div class="info-card" style="padding: 0.85rem 1.05rem; margin-bottom: 0.5rem;">
-                    <div style="font-weight:700; color:#0F2942; font-size:0.97rem;">
+                    <div style="font-weight:600; color:var(--heading); font-size:0.94rem;">
                         {html.escape(att['quiz_title'])}
                     </div>
-                    <div style="margin-top:0.28rem;">
+                    <div style="margin-top:0.26rem;">
                         {difficulty_badge_html(att['quiz_difficulty'])}
                         {source_badge_html(att['quiz_source'])}
-                        <span style="font-size:0.82rem; color:#334155; font-weight:600;">
+                        <span style="font-size:0.81rem; color:var(--body); font-weight:600;">
                             {att['score']}/{att['total_questions']} ({att['percentage']:.1f}%)
                         </span>
-                        <span style="font-size:0.8rem; color:#64748B;">
+                        <span style="font-size:0.79rem; color:var(--muted);">
                             · {format_duration(att['time_taken_seconds'])} · {html.escape(att['completed_at'])} UTC{doc_part}
                         </span>
                     </div>

@@ -407,6 +407,7 @@ def generate_quiz_with_gemini(
     user_id: Optional[int | str] = None,
     bypass_cache: bool = False,
     db: Any = None,
+    _skip_rate_limit: bool = False,
 ) -> Dict[str, Any]:
     """Generate validated MCQs using Gemini + LangChain + LangGraph with full quota optimization.
 
@@ -502,10 +503,11 @@ def generate_quiz_with_gemini(
     with concurrency_coordinator.acquire(
         user_id=user_id, queue_timeout_seconds=rl_cfg["queue_timeout_seconds"]
     ) as waited_seconds:
-        allowed, retry_after, reason = rate_limiter.check_and_consume(user_id=user_id)
-        if not allowed:
-            api_monitor.inc("rate_limited")
-            raise RateLimitExceededError(reason, retry_after_seconds=retry_after)
+        if not _skip_rate_limit:
+            allowed, retry_after, reason = rate_limiter.check_and_consume(user_id=user_id)
+            if not allowed:
+                api_monitor.inc("rate_limited")
+                raise RateLimitExceededError(reason, retry_after_seconds=retry_after)
 
         llm_kwargs: Dict[str, Any] = {
             "model": active_model,

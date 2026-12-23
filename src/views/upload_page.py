@@ -44,6 +44,7 @@ def render_upload_page(db: Database, user: dict) -> None:
                         sha256_hash=extracted.sha256_hash,
                     )
                     st.session_state["selected_doc_id"] = doc_id
+                    st.session_state[f"src_chk_{doc_id}"] = True
                     st.success(
                         f"Saved **{extracted.filename}** — extracted {extracted.word_count:,} words "
                         f"({extracted.char_count:,} characters)."
@@ -59,8 +60,8 @@ def render_upload_page(db: Database, user: dict) -> None:
         st.markdown(
             """
             <div class="info-card">
-                <h4 style="margin:0 0 0.4rem 0; color:#0F2942;">Quick Demo File</h4>
-                <p style="font-size:0.86rem; color:#475569; margin:0 0 0.65rem 0;">
+                <h4 style="margin:0 0 0.4rem 0; color:var(--heading);">Quick Demo File</h4>
+                <p style="font-size:0.86rem; color:var(--body); margin:0 0 0.65rem 0;">
                     Need a file for a quick mentor demo? Load our bundled Machine Learning study notes (.txt).
                 </p>
             </div>
@@ -82,6 +83,7 @@ def render_upload_page(db: Database, user: dict) -> None:
                         sha256_hash=extracted.sha256_hash,
                     )
                     st.session_state["selected_doc_id"] = doc_id
+                    st.session_state[f"src_chk_{doc_id}"] = True
                     st.success("Loaded **machine_learning_notes.txt**!")
                     st.rerun()
                 except DocumentProcessingError as exc:
