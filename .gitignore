@@ -1,11 +1,31 @@
+# Environment and secrets
 .env
+.env.*
+!.env.example
+.streamlit/secrets.toml
+
+# Virtual environment
 .venv/
+venv/
+
+# Python cache
 __pycache__/
 *.py[cod]
+.pytest_cache/
+
+# Database
 *.db
 *.db-shm
 *.db-wal
+
+# Local data
 data/
-.pytest_cache/
+
+# IDE and system files
 .DS_Store
-.streamlit/secrets.toml
+.vscode/
+.idea/
+
+# Build files
+dist/
+build/
