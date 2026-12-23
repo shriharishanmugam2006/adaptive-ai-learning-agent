@@ -88,7 +88,7 @@ def render_upload_page(db: Database, user: dict) -> None:
                     st.error(str(exc))
 
     st.divider()
-    docs = db.get_user_documents(user["id"])
+    docs = db.get_user_documents(user["id"], include_text=False)
     st.markdown(f"#### Saved Documents ({len(docs)})")
 
     if not docs:
@@ -108,7 +108,10 @@ def render_upload_page(db: Database, user: dict) -> None:
         key="doc_selector",
     )
     st.session_state["selected_doc_id"] = selected_id
-    doc = next(d for d in docs if d["id"] == selected_id)
+    doc = db.get_document(user["id"], selected_id)
+    if not doc:
+        st.error("Selected document could not be loaded.")
+        return
 
     m1, m2, m3, m4 = st.columns(4)
     m1.metric("File Type", doc["file_type"].upper())

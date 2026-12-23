@@ -40,14 +40,14 @@ def render_dashboard_page(db: Database, user: dict) -> None:
         render_kpi_card(
             "Total Quizzes",
             str(stats["total_quizzes"]),
-            f"{stats['documents_count']} uploaded document(s)",
+            f"{stats['documents_count']} saved docs",
             accent="navy",
         )
     with c2:
         render_kpi_card(
-            "Completed Attempts",
+            "Completed",
             str(stats["completed_quizzes"]),
-            f"{stats['total_questions_practiced']} questions practiced",
+            f"{stats['total_questions_practiced']} Qs practiced",
             accent="blue",
         )
     with c3:
@@ -71,15 +71,15 @@ def render_dashboard_page(db: Database, user: dict) -> None:
     st.markdown("#### Quick Actions")
     qa1, qa2, qa3, qa4 = st.columns(4, gap="small")
     with qa1:
-        if st.button("Upload Document", type="primary", use_container_width=True, key="dash_upload"):
+        if st.button("Upload Doc", type="primary", use_container_width=True, key="dash_upload"):
             st.session_state["page"] = "upload"
             st.rerun()
     with qa2:
-        if st.button("Generate AI Quiz", use_container_width=True, key="dash_gen"):
+        if st.button("Generate Quiz", use_container_width=True, key="dash_gen"):
             st.session_state["page"] = "generate"
             st.rerun()
     with qa3:
-        if st.button("Take Saved Quiz", use_container_width=True, key="dash_take"):
+        if st.button("Take Quiz", use_container_width=True, key="dash_take"):
             if quizzes:
                 st.session_state["selected_quiz_id"] = quizzes[0]["id"]
                 st.session_state["page"] = "quiz"
@@ -88,7 +88,7 @@ def render_dashboard_page(db: Database, user: dict) -> None:
                 st.session_state["page"] = "generate"
                 st.rerun()
     with qa4:
-        if st.button("View Quiz History", use_container_width=True, key="dash_hist"):
+        if st.button("Quiz History", use_container_width=True, key="dash_hist"):
             st.session_state["page"] = "history"
             st.rerun()
 
@@ -154,7 +154,7 @@ def render_dashboard_page(db: Database, user: dict) -> None:
         recent = stats["recent_attempts"]
         if recent:
             for item in recent:
-                r1, r2 = st.columns([3.2, 1.1])
+                r1, r2 = st.columns([2.4, 1.25])
                 with r1:
                     st.markdown(
                         f"""
@@ -187,7 +187,7 @@ def render_dashboard_page(db: Database, user: dict) -> None:
         st.markdown("<div style='height: 0.6rem;'></div>", unsafe_allow_html=True)
         st.markdown("#### Your Saved Quizzes")
         for q in quizzes[:4]:
-            qc1, qc2, qc3 = st.columns([3.4, 1.2, 1.0])
+            qc1, qc2, qc3 = st.columns([2.95, 1.25, 1.0])
             with qc1:
                 best_txt = (
                     f"Best: {q['best_percentage']:.1f}% ({q['attempt_count']} attempt(s))"

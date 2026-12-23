@@ -88,6 +88,15 @@ def validate_registration(
     return True, ""
 
 
+def sanitize_username_base(email: str, full_name: str = "") -> str:
+    """Generate a valid base username (3–26 chars) from Google email or display name."""
+    raw = (email.split("@", 1)[0] if email and "@" in email else full_name) or "student"
+    cleaned = re.sub(r"[^A-Za-z0-9_.-]+", "_", raw).strip("._-")
+    if len(cleaned) < 3:
+        cleaned = f"student_{cleaned}".strip("_")
+    return cleaned[:26]
+
+
 def validate_login(identifier: str, password: str) -> Tuple[bool, str]:
     """Validate login inputs. Identifier may be username or email."""
     if not (identifier or "").strip():

@@ -1,46 +1,160 @@
-"""AI Quiz Generation page powered by Gemini + LangChain + LangGraph."""
+"""AI Quiz Generation page supporting Google Gemini AI, free Local AI (Ollama), and Sample Preview."""
 
 from __future__ import annotations
 
 import streamlit as st
 
-from src.ai_generator import QuizGenerationError, generate_quiz_with_gemini
+from src.api_manager import (
+    ConcurrencyLimitError,
+    DuplicateRequestError,
+    QuotaExceededError,
+    QuizGenerationError,
+    RateLimitExceededError,
+    TransientAPIError,
+    get_api_status_snapshot,
+)
 from src.config import (
     DEFAULT_QUESTIONS,
     DIFFICULTY_LEVELS,
     MAX_QUESTIONS,
     MIN_QUESTIONS,
-    SOURCE_GEMINI,
     SOURCE_SAMPLE,
-    get_gemini_model,
-    is_gemini_configured,
 )
 from src.database import Database
+from src.local_ai import LocalAIUnavailableError, local_concurrency
+from src.provider_manager import (
+    PROVIDER_AUTO,
+    PROVIDER_GEMINI,
+    PROVIDER_LOCAL,
+    generate_quiz,
+    get_providers_summary,
+)
+from src.job_queue import quiz_job_queue
 from src.sample_data import get_sample_preview_questions
 from src.styles import render_hero, render_preview_banner
 
 
+def _render_active_job_banner(db: Database, user: dict, local_ready: bool) -> None:
+    """Live non-blocking status card for the student's background generation job."""
+    latest = quiz_job_queue.get_user_latest_job(user["id"])
+    if not latest:
+        return
+
+    status = latest["status"]
+    if status in ("queued", "running"):
+        @st.fragment(run_every=2)
+        def _poll_job() -> None:
+            snap = quiz_job_queue.get_job(latest["job_id"], user["id"])
+            if not snap:
+                return
+            if snap["status"] == "queued":
+                st.info(
+                    f"Queued: **{snap['title']}** — Position **#{snap['queue_position']}** of {snap['total_queued']} "
+                    f"in fair queue ({snap['elapsed_seconds']:.0f}s elapsed). "
+                    "You can freely use Dashboard, Take Quiz, or History while waiting!"
+                )
+            elif snap["status"] == "running":
+                st.info(
+                    f"Generating: **{snap['title']}** ({snap['num_questions']} {snap['difficulty']} Qs) "
+                    f"via `{snap['provider']}` ({snap['elapsed_seconds']:.0f}s elapsed). "
+                    "Feel free to browse other pages — it will be saved automatically to SQLite."
+                )
+            else:
+                st.rerun(scope="app")
+
+        _poll_job()
+        return
+
+    if status == "completed" and latest.get("quiz_id"):
+        provider_tag = "Local AI" if latest["source"] == "local_ai" else "Gemini AI"
+        if latest.get("cached"):
+            detail = f"reused from shared cache (**0 API calls consumed**)"
+        elif latest.get("partial_reused", 0) > 0:
+            detail = f"reused {latest['partial_reused']} cached MCQ(s) and generated only the missing ones"
+        else:
+            detail = f"generated fresh via `{latest['model_name']}`"
+        st.success(f"Ready! **{latest['title']}** ({provider_tag}) — {detail}.")
+        if latest.get("fallback_used"):
+            st.info(
+                f"Gemini hit a limit/error, so your job transparently switched to free **Local AI** (`{latest['model_name']}`)."
+            )
+        c_go, c_dis = st.columns([2.2, 1.0])
+        with c_go:
+            if st.button(
+                f"Start '{latest['title']}' Now →",
+                type="primary",
+                use_container_width=True,
+                key=f"job_start_{latest['job_id']}",
+            ):
+                st.session_state["selected_quiz_id"] = latest["quiz_id"]
+                st.session_state["last_gen_trace"] = latest["trace"]
+                st.session_state["last_gen_quiz_title"] = latest["title"]
+                quiz_job_queue.dismiss_user_job(user["id"])
+                st.session_state["page"] = "quiz"
+                st.rerun()
+        with c_dis:
+            if st.button("Dismiss", use_container_width=True, key=f"job_dismiss_{latest['job_id']}"):
+                st.session_state["last_gen_trace"] = latest["trace"]
+                quiz_job_queue.dismiss_user_job(user["id"])
+                st.rerun()
+        return
+
+    if status == "failed":
+        st.error(f"Quiz generation failed for **{latest['title']}**: {latest['error_message']}")
+        f1, f2 = st.columns(2)
+        with f1:
+            if local_ready and latest["provider"] != PROVIDER_LOCAL:
+                if st.button(
+                    "Switch to Free Local AI (Ollama) →",
+                    key=f"job_switch_local_{latest['job_id']}",
+                    use_container_width=True,
+                ):
+                    st.session_state["switch_ai_provider_to"] = PROVIDER_LOCAL
+                    quiz_job_queue.dismiss_user_job(user["id"])
+                    st.rerun()
+        with f2:
+            if st.button("Clear Error & Retry", key=f"job_clear_err_{latest['job_id']}", use_container_width=True):
+                quiz_job_queue.dismiss_user_job(user["id"])
+                st.rerun()
+
+
 def render_generate_page(db: Database, user: dict) -> None:
-    """Configure and generate quizzes via real Gemini AI (LangGraph) or labeled Sample Preview."""
+    """Configure and generate quizzes via Gemini AI, free Local AI (Ollama), or Sample Preview."""
     render_hero(
         "AI Quiz Generator",
-        "Create validated multiple-choice quizzes using Gemini AI, LangChain, and a stateful LangGraph pipeline.",
+        "Generate validated MCQs using Google Gemini AI or free Local AI (Ollama) through our LangGraph pipeline.",
     )
 
-    api_ready = is_gemini_configured()
-    active_model = get_gemini_model()
+    summary = get_providers_summary(timeout=1.0)
+    gemini_ready = summary["gemini"]["available"]
+    gemini_model = summary["gemini"]["model"]
+    local_info = summary["local"]
+    local_ready = local_info["available"]
 
-    if api_ready:
+    if gemini_ready and local_ready:
         st.success(
-            f"Gemini AI is connected (model: **{active_model}**). Quizzes generated below use real AI calls via LangGraph."
+            f"Both **Gemini AI** (`{gemini_model}`) and free **Local AI** (`{local_info['selected_model']}`) are ready."
+        )
+    elif gemini_ready:
+        st.success(
+            f"**Gemini AI** is connected (model: `{gemini_model}`). "
+            "Optional free Local AI (Ollama) is not currently running on this machine."
+        )
+    elif local_ready:
+        st.success(
+            f"Free **Local AI (Ollama)** is connected (model: `{local_info['selected_model']}`) — no API key or paid quota needed."
         )
     else:
         render_preview_banner(
-            "No real GEMINI_API_KEY was detected in `.env`. Live AI generation is disabled until you configure a real API key. "
+            "No live AI provider is currently available (neither GEMINI_API_KEY nor a running local Ollama server was detected). "
+            "Configure Gemini in `.env` / secrets, or start Ollama locally (`ollama pull qwen2.5:3b`). "
             "You can still explore the complete quiz workflow using the explicitly labeled Sample Preview button below."
         )
 
-    docs = db.get_user_documents(user["id"])
+    docs = db.get_user_documents(user["id"], include_text=False)
+
+    # Show active/completed/failed background generation job right at the top
+    _render_active_job_banner(db, user, local_ready)
 
     col_cfg, col_info = st.columns([1.65, 1.0], gap="medium")
 
@@ -71,6 +185,53 @@ def render_generate_page(db: Database, user: dict) -> None:
             if st.button("Go to Document Upload", key="gen_go_upload"):
                 st.session_state["page"] = "upload"
                 st.rerun()
+
+        # Provider selector (with explicit switch target support)
+        preferred_provider = st.session_state.pop("switch_ai_provider_to", None)
+        if preferred_provider in (PROVIDER_AUTO, PROVIDER_GEMINI, PROVIDER_LOCAL):
+            st.session_state["gen_provider"] = preferred_provider
+
+        provider_labels = {
+            PROVIDER_AUTO: "Auto (Gemini → Free Local AI fallback)",
+            PROVIDER_GEMINI: "Google Gemini AI (Cloud API)",
+            PROVIDER_LOCAL: "Local AI — Ollama (100% Free, Offline)",
+        }
+        provider_choice = st.selectbox(
+            "AI Provider",
+            options=[PROVIDER_AUTO, PROVIDER_GEMINI, PROVIDER_LOCAL],
+            format_func=lambda p: provider_labels[p],
+            key="gen_provider",
+        )
+
+        selected_local_model = None
+        allow_fallback = True
+        if provider_choice == PROVIDER_LOCAL or (provider_choice == PROVIDER_AUTO and local_ready):
+            if local_ready:
+                selected_local_model = st.selectbox(
+                    "Local AI Model (Ollama)",
+                    options=local_info["models"],
+                    index=(
+                        local_info["models"].index(local_info["selected_model"])
+                        if local_info["selected_model"] in local_info["models"]
+                        else 0
+                    ),
+                    key="gen_local_model",
+                )
+            elif provider_choice == PROVIDER_LOCAL:
+                st.info(local_info["reason"])
+
+        if provider_choice == PROVIDER_AUTO and gemini_ready:
+            allow_fallback = st.checkbox(
+                "Automatically switch to free Local AI if Gemini hits quota/rate limits",
+                value=True,
+                key="gen_allow_fallback",
+                disabled=not local_ready,
+                help=(
+                    "Falls back transparently to your running Ollama model if Gemini returns quota or temporary errors."
+                    if local_ready
+                    else "Start Ollama locally to enable automatic free fallback."
+                ),
+            )
 
         default_title = (
             f"{selected_doc['filename'].rsplit('.', 1)[0].replace('_', ' ').title()} Quiz"
@@ -117,20 +278,38 @@ def render_generate_page(db: Database, user: dict) -> None:
             key="gen_topic_focus",
         )
 
+        bypass_cache = st.checkbox(
+            "Force fresh AI generation (bypass recent quiz cache)",
+            value=False,
+            key="gen_bypass_cache",
+            help="Reusing identical recent requests from cache saves API quota and speeds up response time.",
+        )
+
+        provider_can_run = (
+            (provider_choice == PROVIDER_GEMINI and gemini_ready)
+            or (provider_choice == PROVIDER_LOCAL and local_ready)
+            or (provider_choice == PROVIDER_AUTO and (gemini_ready or local_ready))
+        )
+
         st.markdown("<div style='height:0.4rem;'></div>", unsafe_allow_html=True)
 
         btn_col1, btn_col2 = st.columns(2)
         with btn_col1:
+            run_label = (
+                "Generate with Local AI"
+                if provider_choice == PROVIDER_LOCAL or (provider_choice == PROVIDER_AUTO and not gemini_ready and local_ready)
+                else "Generate with AI"
+            )
             run_ai = st.button(
-                "Generate with Gemini AI",
+                run_label,
                 type="primary",
-                disabled=not (api_ready and selected_doc is not None),
+                disabled=not (provider_can_run and selected_doc is not None),
                 use_container_width=True,
                 key="btn_generate_ai",
                 help=(
-                    "Runs the LangGraph + Gemini pipeline on your selected document."
-                    if api_ready and selected_doc
-                    else "Requires both a configured GEMINI_API_KEY and an uploaded document."
+                    "Runs the LangGraph pipeline using your selected AI provider."
+                    if provider_can_run and selected_doc
+                    else "Requires an uploaded document and either GEMINI_API_KEY or a running local Ollama server."
                 ),
             )
         with btn_col2:
@@ -143,35 +322,50 @@ def render_generate_page(db: Database, user: dict) -> None:
 
         if run_ai and selected_doc:
             clean_title = quiz_title.strip() or default_title
-            try:
-                with st.spinner("Running LangGraph pipeline with Gemini AI…"):
-                    result = generate_quiz_with_gemini(
-                        document_text=selected_doc["extracted_text"],
+            full_doc = db.get_document(user["id"], selected_doc["id"])
+            if not full_doc:
+                st.error("The selected document could not be loaded. Please refresh and try again.")
+            else:
+                try:
+                    queued = quiz_job_queue.enqueue(
+                        db=db,
+                        user_id=user["id"],
+                        document_id=full_doc["id"],
+                        document_text=full_doc["extracted_text"],
+                        title=clean_title,
                         difficulty=difficulty,
                         num_questions=int(num_questions),
                         topic_focus=topic_focus,
+                        time_limit_minutes=int(time_limit_minutes),
+                        provider=provider_choice,
+                        local_model_name=selected_local_model,
+                        bypass_cache=bypass_cache,
+                        allow_local_fallback=allow_fallback,
                     )
-                quiz_id = db.create_quiz(
-                    user_id=user["id"],
-                    document_id=selected_doc["id"],
-                    title=clean_title,
-                    topic_focus=topic_focus,
-                    difficulty=difficulty,
-                    time_limit_minutes=int(time_limit_minutes),
-                    source=SOURCE_GEMINI,
-                    questions=result["questions"],
-                    model_name=result["model_name"],
+                    st.session_state["last_gen_quiz_title"] = clean_title
+                    st.toast(
+                        f"Queued '{clean_title}' (position #{queued['queue_position']}). You can keep using the app!"
+                    )
+                    st.rerun()
+                except DuplicateRequestError as exc:
+                    st.info(str(exc))
+                except Exception as exc:
+                    st.error(f"Could not queue AI quiz generation: {exc}")
+
+        if st.session_state.get("offer_switch_to_local") and provider_choice != PROVIDER_LOCAL:
+            if local_ready:
+                if st.button(
+                    "Switch to Free Local AI (Ollama) →",
+                    key="btn_switch_to_local",
+                    use_container_width=True,
+                ):
+                    st.session_state["switch_ai_provider_to"] = PROVIDER_LOCAL
+                    st.session_state.pop("offer_switch_to_local", None)
+                    st.rerun()
+            else:
+                st.caption(
+                    f"Tip: To generate quizzes for free without API quotas on your laptop, install Ollama and run `ollama pull {local_info['selected_model']}`."
                 )
-                st.session_state["selected_quiz_id"] = quiz_id
-                st.session_state["last_gen_trace"] = result["trace"]
-                st.session_state["last_gen_quiz_title"] = clean_title
-                st.success(
-                    f"Generated **{len(result['questions'])}** validated AI questions using **{result['model_name']}**!"
-                )
-            except QuizGenerationError as exc:
-                st.error(str(exc))
-            except Exception as exc:
-                st.error(f"Unexpected error during AI quiz generation: {exc}")
 
         if run_sample:
             sample_title = quiz_title.strip() or f"Sample Preview ({difficulty.title()})"
@@ -191,7 +385,7 @@ def render_generate_page(db: Database, user: dict) -> None:
             )
             st.session_state["selected_quiz_id"] = quiz_id
             st.session_state["last_gen_trace"] = [
-                "sample_preview: loaded curated built-in demo questions (Gemini API NOT called)"
+                "sample_preview: loaded curated built-in demo questions (no AI provider called)"
             ]
             st.session_state["last_gen_quiz_title"] = sample_title
             st.warning(
@@ -210,6 +404,40 @@ def render_generate_page(db: Database, user: dict) -> None:
                 st.session_state["page"] = "quiz"
                 st.rerun()
 
+        snap = get_api_status_snapshot(user["id"])
+        usage = snap["usage"]
+        conc = snap["concurrency"]
+        tel = snap["telemetry"]
+        loc_conc = local_concurrency.status()
+        q_stats = quiz_job_queue.queue_stats()
+        pool_stats = db.get_question_cache_stats()
+        st.caption(
+            f"Gemini guard — You: **{usage['user_minute_used']}/{usage['user_minute_limit']}** req/min, "
+            f"**{usage['user_day_used']}/{usage['user_day_limit']}** req/24h · "
+            f"Queue: **{q_stats['queued']} waiting, {q_stats['running']} running** · "
+            f"Pool: **{pool_stats['total_cached_questions']} Qs** ({pool_stats['total_reuses']} reuses)"
+        )
+        with st.expander("API Quota, Cache Savings & Queue Monitor"):
+            sc1, sc2, sc3, sc4 = st.columns(4)
+            sc1.metric("Calls Saved", str(tel["estimated_api_calls_saved"]))
+            sc2.metric("Tokens Saved", f"~{tel['estimated_tokens_saved']:,}")
+            sc3.metric("Shared Pool Qs", str(pool_stats["total_cached_questions"]))
+            sc4.metric("Pool Reuses", str(pool_stats["total_reuses"]))
+            sc5, sc6, sc7, sc8 = st.columns(4)
+            sc5.metric("Gemini OK", str(tel["succeeded"]))
+            sc6.metric("Cache Hits", str(tel["cache_hits"] + tel["persistent_cache_hits"]))
+            sc7.metric("Queue Depth", str(q_stats["queued"]))
+            sc8.metric(
+                "Errors/Limits",
+                str(tel["rate_limited"] + tel["quota_errors"] + tel["transient_errors"] + tel["concurrency_timeouts"]),
+            )
+            st.caption(
+                f"Gemini peak concurrency: {tel['peak_in_flight']}/{conc['max_concurrent']} · "
+                f"Local AI peak concurrency: {loc_conc['peak_in_flight']}/{loc_conc['max_concurrent']} · "
+                f"Documents cached: {pool_stats['unique_documents']} · "
+                "Evaluation uses 0 AI API calls (100% local Python + SQLite)."
+            )
+
     with col_info:
         st.markdown(
             """
@@ -217,7 +445,7 @@ def render_generate_page(db: Database, user: dict) -> None:
                 <h4 style="margin:0 0 0.5rem 0; color:#0F2942;">LangGraph Workflow</h4>
                 <ol style="margin:0; padding-left:1.2rem; color:#334155; font-size:0.88rem; line-height:1.65;">
                     <li><strong>prepare_document</strong> — selects &amp; trims key excerpts.</li>
-                    <li><strong>generate_questions</strong> — calls Google Gemini via LangChain structured output.</li>
+                    <li><strong>generate_questions</strong> — calls Gemini AI <em>or</em> free Local AI (Ollama) with structured JSON.</li>
                     <li><strong>validate_questions</strong> — checks 4 unique options, valid index, and deduplicates stems.</li>
                     <li><strong>Conditional Retry</strong> — re-prompts with error feedback if questions fail checks.</li>
                     <li><strong>finalize_quiz</strong> — shuffles options and persists to SQLite.</li>
@@ -236,11 +464,13 @@ def render_generate_page(db: Database, user: dict) -> None:
             st.markdown(
                 """
                 <div class="info-card">
-                    <h4 style="margin:0 0 0.35rem 0; color:#0F2942;">Enable Live Gemini AI</h4>
-                    <p style="font-size:0.85rem; color:#475569; margin:0;">
-                        Copy <code>.env.example</code> to <code>.env</code> and set:<br/>
-                        <code>GEMINI_API_KEY=your_real_key</code><br/>
-                        then click <strong>Generate with Gemini AI</strong>.
+                    <h4 style="margin:0 0 0.35rem 0; color:#0F2942;">Free Local AI Setup (Optional)</h4>
+                    <p style="font-size:0.84rem; color:#475569; margin:0; line-height:1.55;">
+                        On your laptop (16 GB RAM / RTX 3060), run Ollama locally for zero-cost quiz generation:<br/>
+                        <code>ollama pull qwen2.5:3b</code><br/>
+                        <span style="font-size:0.8rem; color:#64748B;">
+                        Note: Streamlit Community Cloud free tier (~1 GB RAM, no GPU) cannot host Ollama inside the app container.
+                        </span>
                     </p>
                 </div>
                 """,

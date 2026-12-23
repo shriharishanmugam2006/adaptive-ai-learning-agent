@@ -171,7 +171,90 @@ def process_uploaded_bytes(filename: str, data: bytes) -> ExtractedDocument:
     )
 
 
-def truncate_for_context(text: str, max_chars: int = 24000) -> str:
+def compute_content_hash(text: str) -> str:
+    """Compute a normalized SHA-256 content hash so renamed duplicate uploads share cache."""
+    normalized = " ".join((text or "").lower().split())
+    return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
+
+
+def _tokenize_keywords(text: str) -> set[str]:
+    stop = {
+        "the", "and", "for", "with", "that", "this", "from", "are", "was", "were",
+        "have", "has", "had", "not", "but", "into", "over", "under", "about", "what",
+        "which", "when", "where", "how", "why", "all", "any", "can", "will", "key",
+    }
+    return {
+        tok
+        for tok in re.findall(r"[a-z0-9]{3,}", (text or "").lower())
+        if tok not in stop
+    }
+
+
+def compress_document_for_prompt(
+    text: str, topic_focus: str = "", max_chars: int = 12000
+) -> str:
+    """Reduce unnecessary prompt tokens while preserving informative study content.
+
+    - Strips synthetic `--- Page N ---` markers added during PDF extraction.
+    - Deduplicates repeated boilerplate lines (e.g., running PDF headers/footers).
+    - When `topic_focus` is given, prioritizes paragraphs matching focus keywords
+      while preserving their original document order.
+    """
+    if not text:
+        return ""
+
+    # Strip synthetic page separators and collapse blank lines
+    cleaned = re.sub(r"(?m)^---\s*Page\s+\d+\s*---\s*$", "", text)
+    lines = [line.strip() for line in cleaned.splitlines()]
+
+    # Remove lines repeated 3+ times (common PDF headers/footers/watermarks)
+    freq: dict[str, int] = {}
+    for ln in lines:
+        if len(ln) >= 6:
+            low = ln.lower()
+            freq[low] = freq.get(low, 0) + 1
+
+    filtered_lines: list[str] = []
+    for ln in lines:
+        if len(ln) >= 6 and freq.get(ln.lower(), 0) >= 3:
+            continue
+        filtered_lines.append(ln)
+
+    compact = re.sub(r"\n{3,}", "\n\n", "\n".join(filtered_lines)).strip()
+    if len(compact) <= max_chars:
+        return compact
+
+    # Prioritize topic-relevant paragraphs when a topic focus is supplied
+    keywords = _tokenize_keywords(topic_focus)
+    if keywords:
+        paragraphs = [p.strip() for p in re.split(r"\n{2,}", compact) if p.strip()]
+        scored = []
+        for idx, para in enumerate(paragraphs):
+            p_tokens = _tokenize_keywords(para)
+            overlap = len(keywords & p_tokens)
+            # Slight bonus for earlier introductory paragraphs when scores tie
+            scored.append((overlap, -idx, idx, para))
+        scored.sort(reverse=True)
+
+        chosen_indices: list[int] = []
+        total_len = 0
+        for overlap, _, idx, para in scored:
+            if total_len + len(para) + 2 > max_chars:
+                if chosen_indices:
+                    continue
+                # Even a single oversized paragraph must be trimmed safely
+                return truncate_for_context(para, max_chars=max_chars)
+            chosen_indices.append(idx)
+            total_len += len(para) + 2
+
+        if chosen_indices:
+            chosen_indices.sort()
+            return "\n\n".join(paragraphs[i] for i in chosen_indices)
+
+    return truncate_for_context(compact, max_chars=max_chars)
+
+
+def truncate_for_context(text: str, max_chars: int = 12000) -> str:
     """Trim long documents while preserving beginning, middle, and ending context."""
     text = text.strip()
     if len(text) <= max_chars:

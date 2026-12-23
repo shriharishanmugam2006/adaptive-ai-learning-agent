@@ -25,31 +25,58 @@ OPTION_LABELS = ("A", "B", "C", "D")
 
 def _finalize_and_submit(
     db: Database, user_id: int, state: dict, auto_submitted: bool = False
-) -> None:
-    """Persist attempt to SQLite and transition to Results page."""
+) -> tuple[bool, str]:
+    """Persist attempt idempotently to SQLite and transition to Results page.
+
+    Returns ``(ok, error_message)``. On failure, preserves ``active_quiz`` and
+    answers in session state so the student can retry safely without data loss.
+    """
+    if state.get("submitting"):
+        return False, ""
+    state["submitting"] = True
+
     elapsed = int(round(time.time() - state["start_ts"]))
     duration_limit = int(state["duration_seconds"])
     if auto_submitted:
         elapsed = min(elapsed, duration_limit)
 
-    attempt_id = db.save_attempt(
-        user_id=user_id,
-        quiz_id=state["quiz_id"],
-        answers=state["answers"],
-        time_taken_seconds=elapsed,
-        started_at=state["started_at_iso"],
-        auto_submitted=auto_submitted,
-    )
+    token = state.get("submission_token")
+    try:
+        attempt_id = db.save_attempt(
+            user_id=user_id,
+            quiz_id=state["quiz_id"],
+            answers=state["answers"],
+            time_taken_seconds=elapsed,
+            started_at=state["started_at_iso"],
+            auto_submitted=auto_submitted,
+            submission_token=token,
+        )
+    except Exception as exc:
+        state["submitting"] = False
+        return (
+            False,
+            f"Could not save your quiz submission right now ({exc}). "
+            "Your answers are still safely preserved on this page — please click Submit again.",
+        )
+
     st.session_state["last_attempt_id"] = attempt_id
+    st.session_state["flash_info"] = (
+        "Time expired — your quiz was automatically submitted and saved."
+        if auto_submitted
+        else "Quiz submitted and saved successfully!"
+    )
     st.session_state.pop("active_quiz", None)
     st.session_state.pop("confirm_submit_quiz", None)
     st.session_state["page"] = "results"
+    return True, ""
 
 
 def _init_quiz_session(quiz: dict) -> dict:
-    """Create a fresh in-progress quiz attempt state."""
+    """Create a fresh in-progress quiz attempt state with idempotency token."""
     return {
         "nonce": uuid.uuid4().hex[:8],
+        "submission_token": uuid.uuid4().hex,
+        "submitting": False,
         "quiz_id": quiz["id"],
         "title": quiz["title"],
         "difficulty": quiz["difficulty"],
@@ -183,9 +210,12 @@ def render_quiz_page(db: Database, user: dict) -> None:
                 """,
                 unsafe_allow_html=True,
             )
-            if remaining <= 0:
-                _finalize_and_submit(db, user["id"], state, auto_submitted=True)
-                st.rerun(scope="app")
+            if remaining <= 0 and not state.get("submitting"):
+                ok, err = _finalize_and_submit(db, user["id"], state, auto_submitted=True)
+                if ok:
+                    st.rerun(scope="app")
+                elif err:
+                    st.error(err)
 
         _live_timer()
 
@@ -241,7 +271,7 @@ def render_quiz_page(db: Database, user: dict) -> None:
     st.markdown("<div style='height:0.55rem;'></div>", unsafe_allow_html=True)
 
     # Navigation controls
-    nav_prev, nav_clear, nav_next, nav_submit = st.columns([1.0, 1.0, 1.0, 1.25])
+    nav_prev, nav_clear, nav_next, nav_submit = st.columns([1.05, 1.15, 0.95, 1.15])
     with nav_prev:
         if st.button("← Previous", disabled=(current_idx == 0), use_container_width=True, key="btn_q_prev"):
             active["current_idx"] = current_idx - 1
@@ -279,8 +309,11 @@ def render_quiz_page(db: Database, user: dict) -> None:
             if unanswered > 0:
                 st.session_state["confirm_submit_quiz"] = True
             else:
-                _finalize_and_submit(db, user["id"], active, auto_submitted=False)
-                st.rerun()
+                ok, err = _finalize_and_submit(db, user["id"], active, auto_submitted=False)
+                if ok:
+                    st.rerun()
+                elif err:
+                    st.error(err)
 
     # Confirmation prompt if unanswered questions remain
     if st.session_state.get("confirm_submit_quiz"):
@@ -291,8 +324,11 @@ def render_quiz_page(db: Database, user: dict) -> None:
         cc1, cc2 = st.columns(2)
         with cc1:
             if st.button("Confirm & Submit Quiz", type="primary", use_container_width=True, key="btn_confirm_submit"):
-                _finalize_and_submit(db, user["id"], active, auto_submitted=False)
-                st.rerun()
+                ok, err = _finalize_and_submit(db, user["id"], active, auto_submitted=False)
+                if ok:
+                    st.rerun()
+                elif err:
+                    st.error(err)
         with cc2:
             if st.button("Continue Answering", use_container_width=True, key="btn_cancel_submit"):
                 st.session_state.pop("confirm_submit_quiz", None)

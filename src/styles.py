@@ -42,9 +42,11 @@ html, body, [class*="css"] {
 
 /* Main container width & spacing */
 .block-container {
-    padding-top: 1.5rem !important;
+    padding-top: 3.35rem !important;
     padding-bottom: 2.5rem !important;
-    max-width: 1180px !important;
+    padding-left: 2rem !important;
+    padding-right: 2rem !important;
+    max-width: 1320px !important;
 }
 
 /* Hide Streamlit footer & menu clutter while keeping sidebar toggle */
@@ -57,6 +59,20 @@ section[data-testid="stSidebar"] {
     border-right: 1px solid rgba(255, 255, 255, 0.08);
 }
 
+section[data-testid="stSidebar"] [data-testid="stSidebarContent"] {
+    padding-top: 1.0rem !important;
+    padding-bottom: 0.8rem !important;
+}
+
+section[data-testid="stSidebar"] [data-testid="stVerticalBlock"] {
+    gap: 0.42rem !important;
+}
+
+section[data-testid="stSidebar"] hr {
+    margin: 0.45rem 0 !important;
+    border-color: rgba(255, 255, 255, 0.14) !important;
+}
+
 section[data-testid="stSidebar"] * {
     color: #F1F5F9;
 }
@@ -66,7 +82,8 @@ section[data-testid="stSidebar"] .stButton > button {
     color: #E2E8F0 !important;
     border: 1px solid rgba(255, 255, 255, 0.12);
     border-radius: 10px;
-    padding: 0.55rem 0.9rem;
+    padding: 0.42rem 0.82rem;
+    font-size: 0.88rem;
     font-weight: 500;
     text-align: left;
     justify-content: flex-start;
@@ -95,7 +112,8 @@ section[data-testid="stSidebar"] .stButton > button[kind="primary"] {
 .stMain .stFormSubmitButton > button {
     border-radius: 10px;
     font-weight: 600;
-    padding: 0.55rem 1.15rem;
+    font-size: 0.86rem;
+    padding: 0.48rem 0.72rem;
     transition: all 0.18s ease;
     border: 1px solid #CBD5E1;
     background-color: #FFFFFF;
@@ -190,13 +208,13 @@ div[data-testid="stRadio"] > div[role="radiogroup"] > label:has(input:checked) {
 
 /* Custom components */
 .brand-box {
-    padding: 0.65rem 0.5rem 1rem 0.5rem;
+    padding: 0.45rem 0.45rem 0.75rem 0.45rem;
     border-bottom: 1px solid rgba(255, 255, 255, 0.12);
-    margin-bottom: 0.9rem;
+    margin-bottom: 0.65rem;
 }
 
 .brand-title {
-    font-size: 1.35rem;
+    font-size: 1.28rem;
     font-weight: 800;
     letter-spacing: -0.02em;
     color: #FFFFFF;
@@ -205,9 +223,9 @@ div[data-testid="stRadio"] > div[role="radiogroup"] > label:has(input:checked) {
 }
 
 .brand-sub {
-    font-size: 0.74rem;
+    font-size: 0.72rem;
     color: #99F6E4;
-    margin-top: 0.2rem;
+    margin-top: 0.15rem;
     font-weight: 500;
 }
 
@@ -215,8 +233,8 @@ div[data-testid="stRadio"] > div[role="radiogroup"] > label:has(input:checked) {
     background: rgba(255, 255, 255, 0.08);
     border: 1px solid rgba(255, 255, 255, 0.12);
     border-radius: 12px;
-    padding: 0.75rem 0.85rem;
-    margin: 0.85rem 0;
+    padding: 0.6rem 0.75rem;
+    margin: 0.55rem 0;
 }
 
 .sidebar-user-name {
@@ -281,10 +299,13 @@ div[data-testid="stRadio"] > div[role="radiogroup"] > label:has(input:checked) {
     background: #FFFFFF;
     border: 1px solid var(--border);
     border-radius: 14px;
-    padding: 1.1rem 1.25rem;
+    padding: 0.95rem 1.05rem;
     box-shadow: 0 4px 14px rgba(15, 41, 66, 0.05);
     border-top: 4px solid #0284C7;
-    height: 100%;
+    min-height: 118px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
 }
 
 .kpi-card.teal {
@@ -300,25 +321,29 @@ div[data-testid="stRadio"] > div[role="radiogroup"] > label:has(input:checked) {
 }
 
 .kpi-label {
-    font-size: 0.78rem;
+    font-size: 0.72rem;
     text-transform: uppercase;
-    letter-spacing: 0.05em;
+    letter-spacing: 0.04em;
     font-weight: 700;
     color: #64748B;
-    margin-bottom: 0.35rem;
+    margin-bottom: 0.3rem;
+    line-height: 1.25;
+    word-break: keep-all;
 }
 
 .kpi-value {
-    font-size: 1.95rem;
+    font-size: clamp(1.35rem, 2.0vw, 1.8rem);
     font-weight: 800;
     color: #0F2942;
     line-height: 1.1;
+    white-space: nowrap;
 }
 
 .kpi-sub {
-    font-size: 0.8rem;
+    font-size: 0.76rem;
     color: #475569;
-    margin-top: 0.35rem;
+    margin-top: 0.3rem;
+    line-height: 1.3;
 }
 
 .q-card {
@@ -353,6 +378,7 @@ div[data-testid="stRadio"] > div[role="radiogroup"] > label:has(input:checked) {
 .badge-medium { background: #E0F2FE; color: #075985; }
 .badge-hard { background: #FEE2E2; color: #991B1B; }
 .badge-ai { background: #CCFBF1; color: #115E59; }
+.badge-local { background: #DBEAFE; color: #1E40AF; }
 .badge-sample { background: #FEF3C7; color: #92400E; }
 .badge-topic { background: #F1F5F9; color: #334155; }
 .badge-correct { background: #DCFCE7; color: #166534; }
@@ -555,6 +581,8 @@ def difficulty_badge_html(difficulty: str) -> str:
 def source_badge_html(source: str) -> str:
     if source == "gemini_ai":
         return '<span class="badge badge-ai">Gemini AI</span>'
+    if source == "local_ai":
+        return '<span class="badge badge-local">Local AI</span>'
     return '<span class="badge badge-sample">Sample Preview</span>'
 
 

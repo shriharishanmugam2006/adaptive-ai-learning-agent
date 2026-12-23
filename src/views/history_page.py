@@ -34,7 +34,7 @@ def render_history_page(db: Database, user: dict) -> None:
         return
 
     # Filters
-    f1, f2, f3 = st.columns([2.0, 1.0, 1.0])
+    f1, f2, f3 = st.columns([1.6, 1.0, 1.25])
     with f1:
         search = st.text_input("Search by quiz title", placeholder="Filter quizzes…", key="hist_search")
     with f2:
@@ -47,10 +47,11 @@ def render_history_page(db: Database, user: dict) -> None:
     with f3:
         source_filter = st.selectbox(
             "Source",
-            options=["All", "gemini_ai", "sample_preview"],
+            options=["All", "gemini_ai", "local_ai", "sample_preview"],
             format_func=lambda x: {
                 "All": "All Sources",
                 "gemini_ai": "Gemini AI",
+                "local_ai": "Local AI",
                 "sample_preview": "Sample Preview",
             }[x],
             key="hist_source",
@@ -106,7 +107,7 @@ def render_history_page(db: Database, user: dict) -> None:
 
     st.markdown("#### Saved Attempts")
     for att in filtered:
-        c_info, c_rev, c_ret, c_del = st.columns([3.5, 0.95, 0.95, 0.8])
+        c_info, c_rev, c_ret, c_del = st.columns([2.7, 0.95, 0.95, 0.9])
         with c_info:
             doc_part = f" · {html.escape(att['document_filename'])}" if att.get("document_filename") else ""
             st.markdown(

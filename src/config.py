@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 from dotenv import load_dotenv
 
@@ -21,7 +22,7 @@ SUPPORTED_EXTENSIONS = (".pdf", ".txt")
 MAX_UPLOAD_SIZE_MB = 15
 MAX_UPLOAD_SIZE_BYTES = MAX_UPLOAD_SIZE_MB * 1024 * 1024
 MIN_DOCUMENT_CHARS = 80
-MAX_AI_CONTEXT_CHARS = 24000
+MAX_AI_CONTEXT_CHARS = 12000
 
 DIFFICULTY_LEVELS = ("easy", "medium", "hard")
 MIN_QUESTIONS = 3
@@ -29,7 +30,25 @@ MAX_QUESTIONS = 15
 DEFAULT_QUESTIONS = 5
 
 SOURCE_GEMINI = "gemini_ai"
+SOURCE_LOCAL = "local_ai"
 SOURCE_SAMPLE = "sample_preview"
+
+DEFAULT_OLLAMA_BASE_URL = "http://localhost:11434"
+DEFAULT_LOCAL_AI_MODEL = "qwen2.5:3b"
+DEFAULT_LOCAL_AI_TIMEOUT_SECONDS = 120
+DEFAULT_LOCAL_AI_MAX_CONCURRENT = 1
+
+GOOGLE_NO_PASSWORD_SENTINEL = "!google_oauth_no_password"
+
+DEFAULT_USER_RPM = 3
+DEFAULT_USER_COOLDOWN_SECONDS = 10
+DEFAULT_GLOBAL_RPM = 10
+DEFAULT_USER_DAILY_LIMIT = 25
+DEFAULT_CACHE_TTL_SECONDS = 1800
+DEFAULT_CACHE_MAX_ENTRIES = 64
+DEFAULT_MAX_CONCURRENT_REQUESTS = 3
+DEFAULT_QUEUE_TIMEOUT_SECONDS = 30
+DEFAULT_REQUEST_TIMEOUT_SECONDS = 45
 
 _PLACEHOLDER_KEYS = {
     "",
@@ -41,9 +60,47 @@ _PLACEHOLDER_KEYS = {
 }
 
 
+def _read_st_secret(name: str) -> str:
+    """Safely read a top-level string setting from Streamlit secrets if present."""
+    try:
+        import streamlit as st
+
+        if name in st.secrets:
+            val = st.secrets[name]
+            if isinstance(val, (str, int, float, bool)):
+                return str(val).strip()
+    except Exception:
+        pass
+    return ""
+
+
+def _get_setting(name: str, default: str = "") -> str:
+    """Read setting from env vars, .env file, or Streamlit secrets (in priority order)."""
+    val = os.getenv(name, "").strip()
+    if val:
+        return val
+    if ENV_PATH.exists():
+        load_dotenv(dotenv_path=ENV_PATH, override=False)
+        val = os.getenv(name, "").strip()
+        if val:
+            return val
+    secret_val = _read_st_secret(name)
+    if secret_val:
+        return secret_val
+    return default
+
+
+def _get_int_setting(name: str, default: int, minimum: int = 0) -> int:
+    raw = _get_setting(name, str(default))
+    try:
+        return max(minimum, int(raw))
+    except (TypeError, ValueError):
+        return default
+
+
 def get_db_path() -> Path:
     """Return the active SQLite database file path."""
-    override = os.getenv("DATABASE_PATH", "").strip()
+    override = _get_setting("DATABASE_PATH", "")
     if override:
         path = Path(override)
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -54,12 +111,12 @@ def get_db_path() -> Path:
 
 def get_gemini_api_key() -> str:
     """Return the configured Gemini API key, or empty string if unset/placeholder."""
-    # Re-read .env only if key isn't already in os.environ so edits work cleanly
     key = os.getenv("GEMINI_API_KEY", "").strip()
+    if key.lower() in _PLACEHOLDER_KEYS and ENV_PATH.exists():
+        load_dotenv(dotenv_path=ENV_PATH, override=True)
+        key = os.getenv("GEMINI_API_KEY", "").strip()
     if key.lower() in _PLACEHOLDER_KEYS:
-        if ENV_PATH.exists():
-            load_dotenv(dotenv_path=ENV_PATH, override=True)
-            key = os.getenv("GEMINI_API_KEY", "").strip()
+        key = _read_st_secret("GEMINI_API_KEY")
     if key.lower() in _PLACEHOLDER_KEYS:
         return ""
     return key
@@ -67,10 +124,66 @@ def get_gemini_api_key() -> str:
 
 def get_gemini_model() -> str:
     """Return the configured Gemini model name."""
-    if ENV_PATH.exists():
-        load_dotenv(dotenv_path=ENV_PATH, override=False)
-    model = os.getenv("GEMINI_MODEL", DEFAULT_GEMINI_MODEL).strip()
+    model = _get_setting("GEMINI_MODEL", DEFAULT_GEMINI_MODEL)
     return model or DEFAULT_GEMINI_MODEL
+
+
+def get_rate_limit_config() -> dict:
+    """Return rate-limit and cache settings for Gemini API usage management."""
+    return {
+        "user_rpm": _get_int_setting("GEMINI_USER_RPM", DEFAULT_USER_RPM, minimum=1),
+        "user_cooldown_seconds": _get_int_setting(
+            "GEMINI_USER_COOLDOWN_SECONDS", DEFAULT_USER_COOLDOWN_SECONDS, minimum=0
+        ),
+        "global_rpm": _get_int_setting("GEMINI_GLOBAL_RPM", DEFAULT_GLOBAL_RPM, minimum=1),
+        "user_daily_limit": _get_int_setting(
+            "GEMINI_USER_DAILY_LIMIT", DEFAULT_USER_DAILY_LIMIT, minimum=1
+        ),
+        "cache_ttl_seconds": _get_int_setting(
+            "GEMINI_CACHE_TTL_SECONDS", DEFAULT_CACHE_TTL_SECONDS, minimum=0
+        ),
+        "cache_max_entries": _get_int_setting(
+            "GEMINI_CACHE_MAX_ENTRIES", DEFAULT_CACHE_MAX_ENTRIES, minimum=1
+        ),
+        "max_concurrent_requests": _get_int_setting(
+            "GEMINI_MAX_CONCURRENT_REQUESTS", DEFAULT_MAX_CONCURRENT_REQUESTS, minimum=1
+        ),
+        "queue_timeout_seconds": _get_int_setting(
+            "GEMINI_QUEUE_TIMEOUT_SECONDS", DEFAULT_QUEUE_TIMEOUT_SECONDS, minimum=1
+        ),
+        "request_timeout_seconds": _get_int_setting(
+            "GEMINI_REQUEST_TIMEOUT_SECONDS", DEFAULT_REQUEST_TIMEOUT_SECONDS, minimum=5
+        ),
+        "max_context_chars": _get_int_setting(
+            "GEMINI_MAX_CONTEXT_CHARS", MAX_AI_CONTEXT_CHARS, minimum=1000
+        ),
+        "persistent_cache_enabled": _get_setting("PERSISTENT_QUESTION_CACHE", "true").lower()
+        not in ("0", "false", "no", "off"),
+        # On Windows dual-stack networks IPv6 to Google APIs can stall; default True on Windows only.
+        "force_ipv4": _get_setting(
+            "GEMINI_FORCE_IPV4", "true" if sys.platform == "win32" else "false"
+        ).lower()
+        not in ("0", "false", "no", "off"),
+    }
+
+
+def get_local_ai_config() -> dict:
+    """Return local AI (Ollama) runtime configuration from env, .env, or st.secrets."""
+    base_url = _get_setting("OLLAMA_BASE_URL", DEFAULT_OLLAMA_BASE_URL).rstrip("/")
+    model = _get_setting("LOCAL_AI_MODEL", DEFAULT_LOCAL_AI_MODEL)
+    return {
+        "base_url": base_url or DEFAULT_OLLAMA_BASE_URL,
+        "model": model or DEFAULT_LOCAL_AI_MODEL,
+        "timeout_seconds": _get_int_setting(
+            "LOCAL_AI_TIMEOUT_SECONDS", DEFAULT_LOCAL_AI_TIMEOUT_SECONDS, minimum=10
+        ),
+        "max_concurrent": _get_int_setting(
+            "LOCAL_AI_MAX_CONCURRENT", DEFAULT_LOCAL_AI_MAX_CONCURRENT, minimum=1
+        ),
+        "queue_timeout_seconds": _get_int_setting(
+            "LOCAL_AI_QUEUE_TIMEOUT_SECONDS", 60, minimum=1
+        ),
+    }
 
 
 def is_gemini_configured() -> bool:

@@ -7,23 +7,36 @@ import random
 import re
 from typing import Any, Dict, List, Literal, Optional, TypedDict
 
+import httpx
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_google_genai import ChatGoogleGenerativeAI
 from langgraph.graph import END, START, StateGraph
 from pydantic import BaseModel, Field
 
+from src.api_manager import (
+    ConcurrencyLimitError,
+    DuplicateRequestError,
+    QuotaExceededError,
+    QuizGenerationError,
+    RateLimitExceededError,
+    TransientAPIError,
+    api_monitor,
+    classify_gemini_error,
+    concurrency_coordinator,
+    invoke_with_backoff,
+    quiz_cache,
+    rate_limiter,
+    validate_generation_request,
+)
 from src.config import (
     DIFFICULTY_LEVELS,
     MAX_AI_CONTEXT_CHARS,
     MIN_DOCUMENT_CHARS,
     get_gemini_api_key,
     get_gemini_model,
+    get_rate_limit_config,
 )
-from src.document_processor import truncate_for_context
-
-
-class QuizGenerationError(RuntimeError):
-    """Raised when live Gemini AI quiz generation cannot complete."""
+from src.document_processor import compress_document_for_prompt, compute_content_hash
 
 
 class GeneratedMCQ(BaseModel):
@@ -67,39 +80,21 @@ class QuizGraphState(TypedDict, total=False):
     final_questions: List[Dict[str, Any]]
     trace: List[str]
     error_message: str
+    error_type: str
 
 
 _OPTION_PREFIX_RE = re.compile(r"^\s*[A-Da-d][\)\].:\-]\s+")
 
-_SYSTEM_PROMPT = """You are an expert university educator and assessment designer.
-Generate high-quality multiple-choice questions (MCQs) strictly grounded in the provided study document.
+_SYSTEM_PROMPT = """Create university-level MCQs strictly from the provided study text.
+Rules: 4 unique plausible options (no A./B./C./D. prefixes); exactly 1 correct answer (correct_index 0-3); concise explanation; 2-4 word topic; match requested difficulty (easy=recall, medium=comprehension/apply, hard=analysis). Avoid repeating avoided stems."""
 
-Rules:
-1. Every question MUST be directly answerable from the study material provided.
-2. Provide EXACTLY 4 distinct, plausible options per question. Do NOT prefix options with 'A.', 'B.', 'C.', 'D.'.
-3. Only ONE option may be correct. Set `correct_index` (0, 1, 2, or 3) accurately.
-4. Match the requested difficulty level:
-   - easy: direct recall, definitions, and core facts explicitly stated in the text.
-   - medium: comprehension, comparisons, and applying concepts from the text.
-   - hard: analysis, subtle distinctions, multi-step reasoning, or edge cases grounded in the text.
-5. Avoid trick wording, "All of the above", or "None of the above" unless strictly necessary.
-6. Write a concise, educational `explanation` for why the correct answer is right.
-7. Never duplicate questions already listed under "Questions to avoid"."""
-
-_USER_PROMPT = """Study Material:
+_USER_PROMPT = """Text:
 \"\"\"
 {document_text}
 \"\"\"
-
-Requirements:
-- Number of NEW questions to generate: {requested_count}
-- Target difficulty: {difficulty}
-- Optional topic focus: {topic_focus}
-- Validation feedback from previous attempt (if any): {feedback}
-- Existing question stems to avoid repeating:
-{existing_stems}
-
-Return exactly {requested_count} well-crafted MCQs matching the schema."""
+Generate {requested_count} NEW {difficulty} MCQs. Focus: {topic_focus}.
+Feedback: {feedback}
+Avoid stems: {existing_stems}"""
 
 
 def _strip_option_prefix(text: str) -> str:
@@ -108,6 +103,22 @@ def _strip_option_prefix(text: str) -> str:
 
 def _normalize_stem(text: str) -> str:
     return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9\s]", "", text.lower())).strip()
+
+
+def _shuffle_questions(questions: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    shuffled: List[Dict[str, Any]] = []
+    for q in questions:
+        opts = list(q["options"])
+        correct_text = opts[q["correct_index"]]
+        random.shuffle(opts)
+        shuffled.append(
+            {
+                **q,
+                "options": opts,
+                "correct_index": opts.index(correct_text),
+            }
+        )
+    return shuffled
 
 
 def _extract_json_questions(raw_content: str) -> List[Dict[str, Any]]:
@@ -188,18 +199,24 @@ def build_quiz_graph(llm: Any) -> Any:
         if len(raw_text) < MIN_DOCUMENT_CHARS:
             return {
                 "error_message": f"Document text must be at least {MIN_DOCUMENT_CHARS} characters.",
+                "error_type": "validation",
                 "trace": trace + ["prepare_document: failed (content too short)"],
             }
-        prepared = truncate_for_context(raw_text, max_chars=MAX_AI_CONTEXT_CHARS)
-        was_trimmed = len(raw_text) > len(prepared)
+        max_chars = get_rate_limit_config()["max_context_chars"]
+        prepared = compress_document_for_prompt(
+            raw_text,
+            topic_focus=state.get("topic_focus", ""),
+            max_chars=max_chars,
+        )
+        saved_chars = max(0, len(raw_text) - len(prepared))
         note = (
-            f"prepare_document: selected {len(prepared):,} chars from {len(raw_text):,} chars"
-            if was_trimmed
+            f"prepare_document: compressed {len(raw_text):,} -> {len(prepared):,} chars (saved ~{saved_chars // 4:,} input tokens)"
+            if saved_chars > 0
             else f"prepare_document: ready ({len(prepared):,} chars)"
         )
         return {
             "prepared_text": prepared,
-            "valid_questions": [],
+            "valid_questions": list(state.get("valid_questions", [])),
             "validation_errors": [],
             "attempt": 0,
             "trace": trace + [note],
@@ -213,9 +230,7 @@ def build_quiz_graph(llm: Any) -> Any:
         attempt = int(state.get("attempt", 0)) + 1
         target_count = int(state.get("num_questions", 5))
         existing = list(state.get("valid_questions", []))
-        missing = max(1, target_count - len(existing))
-        # Request exact missing count (plus small buffer on retry for safety)
-        requested_count = missing
+        requested_count = max(1, target_count - len(existing))
 
         existing_stems = (
             "\n".join(f"- {q['question']}" for q in existing)
@@ -240,18 +255,44 @@ def build_quiz_graph(llm: Any) -> Any:
 
         candidates: List[Dict[str, Any]] = []
         try:
-            structured_llm = llm.with_structured_output(QuizPayload)
-            result = structured_llm.invoke(messages)
+            def _call_structured() -> Any:
+                return llm.with_structured_output(QuizPayload).invoke(messages)
+
+            result = invoke_with_backoff(_call_structured, max_attempts=3, base_delay=1.0)
             if isinstance(result, QuizPayload):
                 candidates = [q.model_dump() for q in result.questions]
             elif isinstance(result, dict) and isinstance(result.get("questions"), list):
                 candidates = list(result["questions"])
             else:
                 raise ValueError("Unexpected structured output type from Gemini.")
+        except (QuotaExceededError, TransientAPIError, QuizGenerationError) as typed_exc:
+            err_type = (
+                "quota_exhausted"
+                if isinstance(typed_exc, QuotaExceededError)
+                else ("transient" if isinstance(typed_exc, TransientAPIError) else "other")
+            )
+            return {
+                "attempt": attempt,
+                "raw_candidates": [],
+                "error_message": str(typed_exc),
+                "error_type": err_type,
+                "trace": trace + [f"generate_questions (attempt {attempt}): {err_type}"],
+            }
         except Exception as structured_exc:
-            # Attempt a clean JSON fallback only if the underlying model returned text
+            kind, friendly = classify_gemini_error(structured_exc)
+            if kind in ("auth", "quota_exhausted", "model_not_found"):
+                return {
+                    "attempt": attempt,
+                    "raw_candidates": [],
+                    "error_message": friendly,
+                    "error_type": kind,
+                    "trace": trace + [f"generate_questions (attempt {attempt}): {kind}"],
+                }
+            # Fallback JSON parse only for output-formatting errors (not quota/auth errors)
             try:
-                raw_resp = llm.invoke(messages)
+                raw_resp = invoke_with_backoff(
+                    lambda: llm.invoke(messages), max_attempts=2, base_delay=1.0
+                )
                 content = raw_resp.content if hasattr(raw_resp, "content") else str(raw_resp)
                 if isinstance(content, list):
                     content = " ".join(
@@ -260,22 +301,14 @@ def build_quiz_graph(llm: Any) -> Any:
                     )
                 candidates = _extract_json_questions(str(content))
             except Exception as fallback_exc:
-                msg = f"{structured_exc}"
-                if "api" in msg.lower() and "key" in msg.lower():
-                    friendly = (
-                        "Gemini API authentication failed. Please verify GEMINI_API_KEY in your .env file."
-                    )
-                elif "quota" in msg.lower() or "429" in msg:
-                    friendly = (
-                        "Gemini API rate limit or quota exceeded. Please wait a moment and try again."
-                    )
-                else:
-                    friendly = f"Gemini generation failed: {structured_exc} (fallback: {fallback_exc})"
+                fb_kind, fb_msg = classify_gemini_error(fallback_exc)
+                error_text = fb_msg if fb_kind != "other" else f"{friendly} (fallback: {fallback_exc})"
                 return {
                     "attempt": attempt,
                     "raw_candidates": [],
-                    "error_message": friendly,
-                    "trace": trace + [f"generate_questions (attempt {attempt}): error"],
+                    "error_message": error_text,
+                    "error_type": fb_kind,
+                    "trace": trace + [f"generate_questions (attempt {attempt}): error ({fb_kind})"],
                 }
 
         return {
@@ -336,18 +369,7 @@ def build_quiz_graph(llm: Any) -> Any:
 
         target_count = int(state.get("num_questions", 5))
         selected = list(state.get("valid_questions", []))[:target_count]
-        shuffled: List[Dict[str, Any]] = []
-        for q in selected:
-            opts = list(q["options"])
-            correct_text = opts[q["correct_index"]]
-            random.shuffle(opts)
-            shuffled.append(
-                {
-                    **q,
-                    "options": opts,
-                    "correct_index": opts.index(correct_text),
-                }
-            )
+        shuffled = _shuffle_questions(selected)
         return {
             "final_questions": shuffled,
             "trace": trace + [f"finalize_quiz: finalized {len(shuffled)} question(s)"],
@@ -382,55 +404,199 @@ def generate_quiz_with_gemini(
     topic_focus: str = "",
     max_retries: int = 2,
     model_name: Optional[str] = None,
+    user_id: Optional[int | str] = None,
+    bypass_cache: bool = False,
+    db: Any = None,
 ) -> Dict[str, Any]:
-    """Generate validated MCQs from document text using Gemini + LangChain + LangGraph.
+    """Generate validated MCQs using Gemini + LangChain + LangGraph with full quota optimization.
 
-    Raises ``QuizGenerationError`` if GEMINI_API_KEY is missing or generation fails.
+    Minimizes API calls via:
+    1. In-memory TTL+LRU exact cache (0 API calls)
+    2. Persistent SQLite cross-student question pool (0 API calls on full hit,
+       or generates ONLY missing questions on partial hit)
+    3. Prompt token compression (removes boilerplate & focuses relevant paragraphs)
+    4. Single-batch generation for all missing questions
+    5. Rate limiting, concurrency cap, per-user deduplication, and exponential backoff
     Never returns fake or hardcoded fallback questions.
     """
+    clean_text, diff, count, clean_topic = validate_generation_request(
+        document_text=document_text,
+        difficulty=difficulty,
+        num_questions=num_questions,
+        topic_focus=topic_focus,
+    )
+
+    active_model = model_name or get_gemini_model()
+    rl_cfg = get_rate_limit_config()
+    topic_norm = clean_topic.lower()
+    content_hash = compute_content_hash(clean_text)
+    est_tokens_per_call = max(250, min(len(clean_text), rl_cfg["max_context_chars"]) // 4 + count * 110)
+
+    api_monitor.inc("total_requests")
+
+    # Layer 1: In-memory exact cache (zero API calls, zero DB reads)
+    cache_key = quiz_cache.build_key(
+        document_text=clean_text,
+        difficulty=diff,
+        num_questions=count,
+        topic_focus=clean_topic,
+        model_name=active_model,
+    )
+    if not bypass_cache:
+        cached = quiz_cache.get(cache_key)
+        if cached is not None:
+            api_monitor.inc("cache_hits")
+            api_monitor.inc("estimated_api_calls_saved")
+            api_monitor.inc("estimated_tokens_saved", est_tokens_per_call)
+            return {
+                "questions": _shuffle_questions(cached["questions"]),
+                "model_name": cached["model_name"],
+                "trace": [
+                    f"memory_cache_hit: saved 1 Gemini API call (~{est_tokens_per_call:,} tokens)"
+                ]
+                + list(cached.get("trace", [])),
+                "attempts": 0,
+                "cached": True,
+                "partial_reused": count,
+                "queue_wait_seconds": 0.0,
+            }
+
+    # Layer 2: Persistent cross-student SQLite question pool (survives restarts & renamed uploads)
+    pooled_questions: List[Dict[str, Any]] = []
+    if not bypass_cache and db is not None and rl_cfg["persistent_cache_enabled"]:
+        pooled_questions = db.get_cached_questions(
+            content_hash=content_hash,
+            difficulty=diff,
+            topic_focus_norm=topic_norm,
+            limit=count,
+            source="gemini_ai",
+        )
+        if len(pooled_questions) >= count:
+            api_monitor.inc("persistent_cache_hits")
+            api_monitor.inc("estimated_api_calls_saved")
+            api_monitor.inc("estimated_tokens_saved", est_tokens_per_call)
+            pool_model = pooled_questions[0].get("model_name") or active_model
+            result_payload = {
+                "questions": _shuffle_questions(pooled_questions[:count]),
+                "model_name": pool_model,
+                "trace": [
+                    f"persistent_pool_hit: reused {count}/{count} validated MCQs from SQLite pool "
+                    f"(0 Gemini API calls, saved ~{est_tokens_per_call:,} tokens)"
+                ],
+                "attempts": 0,
+                "cached": True,
+                "partial_reused": count,
+                "queue_wait_seconds": 0.0,
+            }
+            quiz_cache.set(cache_key, result_payload)
+            return result_payload
+
     api_key = get_gemini_api_key()
     if not api_key:
         raise QuizGenerationError(
-            "GEMINI_API_KEY is not configured. Add your real key to the `.env` file "
-            "or use the clearly labeled Sample Preview Mode to demo the interface."
+            "GEMINI_API_KEY is not configured. Add your real key to `.env` or `.streamlit/secrets.toml`, "
+            "switch to free Local AI (Ollama), or use the clearly labeled Sample Preview Mode."
         )
 
-    diff = difficulty.strip().lower()
-    if diff not in DIFFICULTY_LEVELS:
-        raise QuizGenerationError(f"Unsupported difficulty '{difficulty}'. Use easy, medium, or hard.")
+    # Acquire per-user in-flight guard + bounded global concurrency slot
+    with concurrency_coordinator.acquire(
+        user_id=user_id, queue_timeout_seconds=rl_cfg["queue_timeout_seconds"]
+    ) as waited_seconds:
+        allowed, retry_after, reason = rate_limiter.check_and_consume(user_id=user_id)
+        if not allowed:
+            api_monitor.inc("rate_limited")
+            raise RateLimitExceededError(reason, retry_after_seconds=retry_after)
 
-    active_model = model_name or get_gemini_model()
-    llm = ChatGoogleGenerativeAI(
-        model=active_model,
-        google_api_key=api_key,
-        timeout=45,
-        max_retries=2,
-    )
-
-    compiled = build_quiz_graph(llm)
-    final_state = compiled.invoke(
-        {
-            "source_text": document_text,
-            "difficulty": diff,
-            "num_questions": int(num_questions),
-            "topic_focus": topic_focus.strip(),
-            "max_retries": int(max_retries),
+        llm_kwargs: Dict[str, Any] = {
+            "model": active_model,
+            "google_api_key": api_key,
+            "timeout": rl_cfg["request_timeout_seconds"],
+            "max_retries": 0,
         }
-    )
+        if rl_cfg.get("force_ipv4"):
+            llm_kwargs["client_args"] = {
+                "transport": httpx.HTTPTransport(local_address="0.0.0.0")
+            }
+        llm = ChatGoogleGenerativeAI(**llm_kwargs)
+
+        # Pre-seed LangGraph state with pooled questions so Gemini only generates the missing delta!
+        seeded_valid = [
+            {
+                "question": q["question"],
+                "options": list(q["options"]),
+                "correct_index": int(q["correct_index"]),
+                "explanation": q["explanation"],
+                "topic": q["topic"],
+                "difficulty": q["difficulty"],
+            }
+            for q in pooled_questions
+        ]
+        compiled = build_quiz_graph(llm)
+        final_state = compiled.invoke(
+            {
+                "source_text": clean_text,
+                "difficulty": diff,
+                "num_questions": count,
+                "topic_focus": clean_topic,
+                "valid_questions": seeded_valid,
+                "max_retries": int(max_retries),
+            }
+        )
 
     if final_state.get("error_message"):
+        err_type = final_state.get("error_type", "other")
+        if err_type == "quota_exhausted":
+            api_monitor.inc("quota_errors")
+            raise QuotaExceededError(final_state["error_message"])
+        if err_type == "transient":
+            api_monitor.inc("transient_errors")
+            raise TransientAPIError(final_state["error_message"])
+        if err_type == "auth":
+            api_monitor.inc("auth_errors")
+        else:
+            api_monitor.inc("other_errors")
         raise QuizGenerationError(final_state["error_message"])
 
     questions = final_state.get("final_questions", [])
     if not questions:
+        api_monitor.inc("other_errors")
         raise QuizGenerationError(
             "Gemini did not return any valid multiple-choice questions. "
             "Try providing a richer document or lowering the requested question count."
         )
 
-    return {
+    reused_count = len(seeded_valid)
+    trace = list(final_state.get("trace", []))
+    if reused_count > 0:
+        api_monitor.inc("partial_cache_reused", reused_count)
+        api_monitor.inc("estimated_tokens_saved", reused_count * 110)
+        trace.insert(
+            0,
+            f"partial_pool_reuse: reused {reused_count} cached MCQ(s); requested only {count - reused_count} new MCQ(s)",
+        )
+    if waited_seconds >= 0.05:
+        trace.insert(0, f"concurrency_queue: waited {waited_seconds:.2f}s for API slot")
+
+    # Store newly validated questions into shared persistent pool
+    if db is not None and rl_cfg["persistent_cache_enabled"]:
+        db.store_cached_questions(
+            content_hash=content_hash,
+            difficulty=diff,
+            topic_focus_norm=topic_norm,
+            source="gemini_ai",
+            model_name=active_model,
+            questions=questions,
+        )
+
+    api_monitor.inc("succeeded")
+    payload = {
         "questions": questions,
         "model_name": active_model,
-        "trace": final_state.get("trace", []),
+        "trace": trace,
         "attempts": int(final_state.get("attempt", 1)),
+        "cached": False,
+        "partial_reused": reused_count,
+        "queue_wait_seconds": round(waited_seconds, 2),
     }
+    quiz_cache.set(cache_key, payload)
+    return payload

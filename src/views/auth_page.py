@@ -6,6 +6,7 @@ import streamlit as st
 
 from src.config import APP_NAME, APP_TAGLINE, is_gemini_configured
 from src.database import Database
+from src.oauth_auth import get_google_oauth_status, trigger_google_login
 from src.security import validate_login, validate_registration
 
 
@@ -70,6 +71,7 @@ def render_auth_page(db: Database) -> None:
                     ok, auth_msg, user = db.authenticate_user(identifier, password)
                     if ok and user:
                         st.session_state["user"] = user
+                        st.session_state["auth_provider"] = "local"
                         st.session_state["page"] = "dashboard"
                         st.session_state.pop("active_quiz", None)
                         st.session_state.pop("last_attempt_id", None)
@@ -78,9 +80,41 @@ def render_auth_page(db: Database) -> None:
                     else:
                         st.error(auth_msg)
 
+            st.markdown(
+                "<div style='text-align:center; color:#64748B; font-size:0.8rem; "
+                "font-weight:600; margin:0.65rem 0 0.55rem 0;'>— OR —</div>",
+                unsafe_allow_html=True,
+            )
+
+            oauth_status = get_google_oauth_status()
+            if oauth_status["configured"]:
+                if st.button(
+                    "Continue with Google",
+                    key="btn_google_signin",
+                    use_container_width=True,
+                ):
+                    try:
+                        trigger_google_login(oauth_status["provider"])
+                    except Exception as exc:
+                        st.error(f"Could not start Google Sign-In: {exc}")
+                if oauth_status["weak_cookie_secret"]:
+                    st.warning(
+                        "Security notice: `cookie_secret` in `.streamlit/secrets.toml` is shorter than 16 characters. "
+                        "Use a strong random secret for production."
+                    )
+            else:
+                st.button(
+                    "Continue with Google (Setup Required)",
+                    key="btn_google_signin_disabled",
+                    disabled=True,
+                    use_container_width=True,
+                )
+                st.caption(oauth_status["reason"])
+
             st.info(
                 "Passwords are protected with per-user salted **PBKDF2-SHA256** hashing "
-                "(260,000 iterations) and verified in constant time."
+                "(260,000 iterations) and verified in constant time. Google Sign-In uses "
+                "Streamlit's native OpenID Connect authentication."
             )
 
         with tab_register:
@@ -126,6 +160,7 @@ def render_auth_page(db: Database) -> None:
                     ok, create_msg, user = db.create_user(full_name, username, email, reg_pw)
                     if ok and user:
                         st.session_state["user"] = user
+                        st.session_state["auth_provider"] = "local"
                         st.session_state["page"] = "dashboard"
                         st.success("Account created! Redirecting to your dashboard…")
                         st.rerun()

@@ -127,7 +127,7 @@ def render_results_page(db: Database, user: dict) -> None:
             <div class="score-hero-pct">{pct:.1f}%</div>
             <div class="score-hero-grade">{html.escape(grade)}</div>
             <div style="font-size:0.86rem; color:#CCFBF1; margin-top:0.55rem;">
-                Completed on {html.escape(attempt['completed_at'])} UTC{auto_note}
+                Completed on {html.escape(attempt['completed_at'])} UTC{auto_note} · Evaluated locally (0 AI API calls)
             </div>
         </div>
         """,
