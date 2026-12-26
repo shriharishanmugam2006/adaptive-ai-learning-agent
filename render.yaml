@@ -14,7 +14,7 @@ services:
       - key: APP_ENV
         value: production
       # Set explicitly in Render Dashboard (comma-separated, no trailing slash, no wildcard *)
-      # Example: https://lumina-ai.pages.dev
+      # Example: https://adaptive-ai-learning-agent.pages.dev
       - key: CORS_ORIGINS
         sync: false
       # Supabase configuration (set in Render Dashboard)

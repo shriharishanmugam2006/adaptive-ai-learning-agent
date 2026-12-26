@@ -14,6 +14,7 @@ if str(PROJECT_ROOT) not in sys.path:
 from backend.app.config import DEFAULT_CORS_ORIGINS, Settings, _parse_cors_origins
 
 REQUIRED_ORIGINS = (
+    "https://adaptive-ai-learning-agent.pages.dev",
     "http://localhost:5173",
     "http://127.0.0.1:5173",
     "http://localhost:3000",
@@ -29,16 +30,20 @@ def test_default_cors_origins_include_all_required_frontends() -> None:
 
 def test_cors_origins_parsing_normalizes_and_rejects_wildcard(monkeypatch) -> None:
     parsed = _parse_cors_origins(
-        " http://localhost:5173/ , *, http://127.0.0.1:5173, http://localhost:5173 "
+        ' "https://adaptive-ai-learning-agent.pages.dev/" , http://localhost:5173/ , *, http://127.0.0.1:5173, http://localhost:5173 '
     )
-    assert parsed == ["http://localhost:5173", "http://127.0.0.1:5173"]
+    assert parsed == [
+        "https://adaptive-ai-learning-agent.pages.dev",
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+    ]
 
     # Wildcard-only value falls back to safe explicit defaults
     assert _parse_cors_origins("*, ") == list(DEFAULT_CORS_ORIGINS)
 
     monkeypatch.setenv(
         "CORS_ORIGINS",
-        "http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000,http://localhost:8501,*",
+        "https://adaptive-ai-learning-agent.pages.dev,http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000,http://localhost:8501,*",
     )
     settings = Settings()
     for origin in REQUIRED_ORIGINS:
@@ -87,3 +92,52 @@ def test_main_configures_cors_middleware_securely_and_outside_error_handler() ->
     for header in ("Authorization", "Content-Type"):
         assert header in headers
     assert "*" not in headers
+
+
+def test_options_preflight_allows_production_origin_and_blocks_unknown(monkeypatch) -> None:
+    import importlib
+    import pytest
+
+    pytest.importorskip("fastapi")
+    testclient = pytest.importorskip("fastapi.testclient")
+
+    monkeypatch.setenv("CORS_ORIGINS", "https://adaptive-ai-learning-agent.pages.dev")
+    from backend.app.config import get_settings
+    import backend.app.main as main_mod
+
+    get_settings.cache_clear()
+    main_mod = importlib.reload(main_mod)
+    client = testclient.TestClient(main_mod.app)
+
+    prod_origin = "https://adaptive-ai-learning-agent.pages.dev"
+    resp = client.options(
+        "/api/v1/documents",
+        headers={
+            "Origin": prod_origin,
+            "Access-Control-Request-Method": "GET",
+            "Access-Control-Request-Headers": "Authorization, Content-Type",
+        },
+    )
+    assert resp.status_code == 200
+    assert resp.headers.get("access-control-allow-origin") == prod_origin
+    assert resp.headers.get("access-control-allow-credentials") == "true"
+    allow_methods = resp.headers.get("access-control-allow-methods", "")
+    for method in ("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"):
+        assert method in allow_methods
+
+    # Unknown origin must NOT receive Access-Control-Allow-Origin
+    blocked = client.options(
+        "/api/v1/documents",
+        headers={
+            "Origin": "https://evil.example.com",
+            "Access-Control-Request-Method": "GET",
+        },
+    )
+    assert blocked.headers.get("access-control-allow-origin") is None
+
+    # Actual GET /health response should echo the allowed origin
+    health = client.get("/health", headers={"Origin": prod_origin})
+    assert health.status_code == 200
+    assert health.headers.get("access-control-allow-origin") == prod_origin
+    assert health.headers.get("access-control-allow-credentials") == "true"
+

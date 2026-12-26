@@ -18,6 +18,7 @@ load_dotenv(dotenv_path=ROOT_DIR / ".env", override=False)
 
 
 DEFAULT_CORS_ORIGINS: tuple[str, ...] = (
+    "https://adaptive-ai-learning-agent.pages.dev",
     "http://localhost:5173",
     "http://127.0.0.1:5173",
     "http://localhost:3000",
@@ -32,7 +33,7 @@ def _parse_cors_origins(raw_origins: str | None) -> List[str]:
     seen: set[str] = set()
     origins: List[str] = []
     for item in raw_origins.split(","):
-        origin = item.strip().rstrip("/")
+        origin = item.strip().strip('"').strip("'").rstrip("/")
         if not origin or origin == "*" or origin in seen:
             continue
         seen.add(origin)
