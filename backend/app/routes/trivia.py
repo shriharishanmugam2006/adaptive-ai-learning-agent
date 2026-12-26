@@ -38,6 +38,7 @@ def trivia_history(user: AuthenticatedUser = Depends(get_current_user)) -> dict:
     res = (
         sb.table("learning_activities")
         .select("*")
+        .eq("user_id", user.user_id)
         .eq("activity_type", "trivia_time")
         .order("last_accessed_at", desc=True)
         .limit(20)
@@ -84,7 +85,13 @@ def start_trivia(payload: TriviaStartRequest, user: AuthenticatedUser = Depends(
         if not payload.document_ids:
             raise HTTPException(status_code=400, detail="Explicitly select study material first.")
         sb = get_user_supabase_client(user.access_token)
-        docs = (sb.table("documents").select("extracted_text").in_("id", payload.document_ids).execute()).data or []
+        docs = (
+            sb.table("documents")
+            .select("extracted_text")
+            .eq("user_id", user.user_id)
+            .in_("id", payload.document_ids)
+            .execute()
+        ).data or []
         if not docs:
             raise HTTPException(status_code=404, detail="Selected documents not found.")
         combined = "\n\n".join(str(d.get("extracted_text") or "") for d in docs)

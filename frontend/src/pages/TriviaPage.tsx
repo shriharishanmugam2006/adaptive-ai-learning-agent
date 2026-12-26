@@ -1,6 +1,11 @@
 import { useEffect, useState } from 'react';
 import { CheckCircle2, Clock, RotateCcw, Trophy, XCircle } from 'lucide-react';
 import { api } from '../lib/api';
+import {
+  evaluateAssessmentAuthoritative,
+  isMcqSelectionCorrect,
+  resolveCorrectAnswerText,
+} from '../lib/answerEval';
 
 interface DocOption {
   id: string;
@@ -10,6 +15,7 @@ interface DocOption {
 interface TriviaQuestion {
   question: string;
   options: string[];
+  correct_index?: number;
   correct_answer?: string;
   answer?: string;
   explanation?: string;
@@ -42,7 +48,7 @@ const CATEGORIES = [
 ];
 
 function resolveCorrectOption(q: TriviaQuestion): string {
-  return String(q.correct_answer || q.answer || '').trim();
+  return resolveCorrectAnswerText(q);
 }
 
 export function TriviaPage() {
@@ -153,12 +159,21 @@ export function TriviaPage() {
     }
   };
 
-  const handleSelectOption = (option: string) => {
+  const handleSelectOption = async (option: string, optionIndex: number) => {
     if (selectedOption !== null) return;
     const q = questions[currentIdx];
-    const correct = resolveCorrectOption(q);
-    const isCorrect = option.trim().toLowerCase() === correct.trim().toLowerCase();
     setSelectedOption(option);
+    const evaluation = await evaluateAssessmentAuthoritative(api.post, [
+      {
+        question: q,
+        selected_index: optionIndex,
+        selected_text: option,
+        question_type: 'mcq',
+      },
+    ]);
+    const item = evaluation.results[0];
+    const correct = item?.correct_answer || resolveCorrectOption(q);
+    const isCorrect = item ? item.is_correct : isMcqSelectionCorrect(q, optionIndex, option);
     setAnswers((prev) => [
       ...prev,
       {
@@ -166,7 +181,7 @@ export function TriviaPage() {
         selected: option,
         correct,
         isCorrect,
-        explanation: q.explanation || 'No explanation provided.',
+        explanation: item?.explanation || q.explanation || 'No explanation provided.',
       },
     ]);
   };
@@ -429,9 +444,8 @@ export function TriviaPage() {
 
           <div className="space-y-2.5">
             {currentQuestion.options.map((opt, oi) => {
-              const correct = resolveCorrectOption(currentQuestion);
               const isSelected = selectedOption === opt;
-              const isCorrectOpt = opt.trim().toLowerCase() === correct.trim().toLowerCase();
+              const isCorrectOpt = isMcqSelectionCorrect(currentQuestion, oi, opt);
               let borderColor = 'var(--border-color)';
               let background = 'var(--bg-panel)';
               if (selectedOption !== null) {
@@ -448,7 +462,7 @@ export function TriviaPage() {
                   key={oi}
                   type="button"
                   disabled={selectedOption !== null}
-                  onClick={() => handleSelectOption(opt)}
+                  onClick={() => handleSelectOption(opt, oi)}
                   className="w-full text-left px-4 py-3 rounded-xl text-sm border transition flex items-center justify-between"
                   style={{ borderColor, background, color: 'var(--text-primary)' }}
                 >
@@ -462,9 +476,11 @@ export function TriviaPage() {
 
           {selectedOption !== null && (
             <div className="panel-surface p-4 space-y-2 text-xs">
-              <div className="font-bold" style={{ color: 'var(--accent-color)' }}>Explanation</div>
+              <div className="font-bold" style={{ color: 'var(--accent-color)' }}>
+                Correct answer: {resolveCorrectOption(currentQuestion)}
+              </div>
               <p style={{ color: 'var(--text-secondary)' }}>
-                {currentQuestion.explanation || `Correct answer: ${resolveCorrectOption(currentQuestion)}`}
+                {currentQuestion.explanation || 'Review this concept in your source document for more context.'}
               </p>
               <button
                 type="button"
@@ -485,6 +501,9 @@ export function TriviaPage() {
             <h2 className="text-2xl font-extrabold" style={{ color: 'var(--text-primary)' }}>
               {score} / {questions.length} ({pct}%)
             </h2>
+            <p className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
+              Correct: {score} · Incorrect: {answers.filter((a) => !a.isCorrect && a.selected !== 'Time expired').length} · Unanswered: {answers.filter((a) => a.selected === 'Time expired').length}
+            </p>
             <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
               {saving ? 'Saving session…' : saveNotice}
             </p>

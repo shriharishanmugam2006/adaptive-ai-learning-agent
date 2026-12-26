@@ -26,6 +26,7 @@ def list_spark_sessions(user: AuthenticatedUser = Depends(get_current_user)) -> 
     res = (
         sb.table("learning_activities")
         .select("*")
+        .eq("user_id", user.user_id)
         .eq("activity_type", "spark_study")
         .order("last_accessed_at", desc=True)
         .limit(20)
@@ -46,6 +47,7 @@ def generate_spark_endpoint(
         docs = (
             sb.table("documents")
             .select("filename,extracted_text")
+            .eq("user_id", user.user_id)
             .in_("id", payload.document_ids)
             .execute()
         ).data or []

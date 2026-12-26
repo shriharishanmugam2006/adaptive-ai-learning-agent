@@ -16,6 +16,14 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import { api } from '../lib/api';
+import {
+  evaluateAssessmentAuthoritative,
+  isMcqSelectionCorrect,
+  resolveCorrectAnswerText,
+  resolveCorrectIndex,
+  type AssessmentEvaluation,
+  type EvaluatableQuestion,
+} from '../lib/answerEval';
 
 type StudioTab = 'flashcards' | 'study_guides' | 'infographics' | 'mindmaps' | 'quizzes' | 'presentations';
 
@@ -89,9 +97,16 @@ export function StudioPage() {
   const [zoom, setZoom] = useState(1);
   // Presentation slide state
   const [slideIdx, setSlideIdx] = useState(0);
-  // Practice quiz interactive state
-  const [quizSelections, setQuizSelections] = useState<Record<number, string>>({});
+  // Practice quiz interactive state (keyed by question index -> option ID or text answer)
+  const [quizType, setQuizType] = useState<'mcq' | 'true_false' | 'fill_blank' | 'short_answer' | 'descriptive'>('mcq');
+  const [quizDifficulty, setQuizDifficulty] = useState<'easy' | 'medium' | 'hard'>('medium');
+  const [quizCount, setQuizCount] = useState(5);
+  const [quizFresh, setQuizFresh] = useState(false);
+  const [quizSelections, setQuizSelections] = useState<Record<number, number>>({});
+  const [quizTextAnswers, setQuizTextAnswers] = useState<Record<number, string>>({});
   const [quizSubmitted, setQuizSubmitted] = useState(false);
+  const [quizEvaluation, setQuizEvaluation] = useState<AssessmentEvaluation | null>(null);
+  const [quizEvaluating, setQuizEvaluating] = useState(false);
 
   useEffect(() => {
     api
@@ -107,6 +122,7 @@ export function StudioPage() {
     setReviewedCards([]);
     setQuizSelections({});
     setQuizSubmitted(false);
+    setQuizEvaluation(null);
     setParams({ tab: key });
   };
 
@@ -121,13 +137,20 @@ export function StudioPage() {
     try {
       const endpoint =
         activeTab === 'quizzes'
-          ? '/quizzes/generate'
+          ? '/quizzes/generate-typed'
           : activeTab === 'study_guides'
           ? '/study-guides/generate'
           : `/${activeTab}/generate`;
       const payload =
         activeTab === 'quizzes'
-          ? { document_ids: selectedIds, difficulty: 'medium', num_questions: 5 }
+          ? {
+              document_ids: selectedIds,
+              question_type: quizType,
+              difficulty: quizDifficulty,
+              num_questions: quizCount,
+              use_cache: !quizFresh,
+              fresh: quizFresh,
+            }
           : { document_ids: selectedIds };
       const data = await api.post<Record<string, unknown>>(endpoint, payload);
       setResult(data);
@@ -136,7 +159,9 @@ export function StudioPage() {
       setReviewedCards([]);
       setSlideIdx(0);
       setQuizSelections({});
+      setQuizTextAnswers({});
       setQuizSubmitted(false);
+      setQuizEvaluation(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Generation failed.');
     } finally {
@@ -157,14 +182,46 @@ export function StudioPage() {
   const content = (result?.content as Record<string, unknown>) || result || {};
   const flashcards = Array.isArray(content) ? content : (content.flashcards as Array<Record<string, string>>) || [];
   const slides = (content.slides as Array<{ title: string; bullets: string[]; visual_idea?: string; speaker_notes?: string }>) || [];
-  const questions = (content.questions as Array<{ question: string; options: string[]; correct_answer?: string; answer?: string; explanation?: string }>) || [];
+  const questions = (content.questions as EvaluatableQuestion[]) || [];
   const branches = (content.branches as Array<MindNode | string>) || [];
 
-  const quizScore = questions.reduce((acc, q, i) => {
-    const correct = String(q.correct_answer || q.answer || '').trim().toLowerCase();
-    const chosen = String(quizSelections[i] || '').trim().toLowerCase();
-    return acc + (correct && chosen === correct ? 1 : 0);
-  }, 0);
+  const quizScore =
+    quizEvaluation?.score ??
+    questions.reduce((acc, q, i) => {
+      const chosenIdx = quizSelections[i];
+      const chosenText = chosenIdx !== undefined ? q.options?.[chosenIdx] : undefined;
+      return acc + (isMcqSelectionCorrect(q, chosenIdx, chosenText) ? 1 : 0);
+    }, 0);
+
+  const handleSubmitPracticeQuiz = async () => {
+    setQuizEvaluating(true);
+    try {
+      const items = questions.map((q, i) => {
+        const qType = q.question_type || quizType;
+        if (qType === 'fill_blank' || qType === 'short_answer' || qType === 'descriptive') {
+          return {
+            question: q,
+            selected_index: null,
+            selected_text: quizTextAnswers[i] ?? '',
+            question_type: qType,
+          };
+        }
+        const chosenIdx = quizSelections[i];
+        const opts = q.options || (qType === 'true_false' ? ['True', 'False'] : []);
+        return {
+          question: q,
+          selected_index: chosenIdx !== undefined ? chosenIdx : null,
+          selected_text: chosenIdx !== undefined ? opts[chosenIdx] ?? null : null,
+          question_type: qType,
+        };
+      });
+      const evaluation = await evaluateAssessmentAuthoritative(api.post, items);
+      setQuizEvaluation(evaluation);
+      setQuizSubmitted(true);
+    } finally {
+      setQuizEvaluating(false);
+    }
+  };
 
   return (
     <div className="space-y-5">
@@ -341,59 +398,172 @@ export function StudioPage() {
         )}
 
         {activeTab === 'quizzes' && (
-          questions.length > 0 ? (
+          <div className="space-y-4">
+            <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3 panel-surface p-3.5 text-xs">
+              <div>
+                <label className="block font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>Question Type</label>
+                <select
+                  value={quizType}
+                  onChange={(e) => setQuizType(e.target.value as typeof quizType)}
+                  className="w-full px-2.5 py-1.5 rounded-lg input-surface"
+                >
+                  <option value="mcq">Multiple Choice (MCQ)</option>
+                  <option value="true_false">True / False</option>
+                  <option value="fill_blank">Fill in the Blank</option>
+                  <option value="short_answer">Short Answer</option>
+                  <option value="descriptive">Descriptive</option>
+                </select>
+              </div>
+              <div>
+                <label className="block font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>Difficulty</label>
+                <select
+                  value={quizDifficulty}
+                  onChange={(e) => setQuizDifficulty(e.target.value as typeof quizDifficulty)}
+                  className="w-full px-2.5 py-1.5 rounded-lg input-surface"
+                >
+                  <option value="easy">Easy</option>
+                  <option value="medium">Medium</option>
+                  <option value="hard">Hard</option>
+                </select>
+              </div>
+              <div>
+                <label className="block font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>Questions (Untimed)</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={15}
+                  value={quizCount}
+                  onChange={(e) => setQuizCount(Math.max(1, Math.min(15, Number(e.target.value) || 5)))}
+                  className="w-full px-2.5 py-1.5 rounded-lg input-surface"
+                />
+              </div>
+              <label className="flex items-end gap-2 pb-1.5 cursor-pointer" style={{ color: 'var(--text-secondary)' }}>
+                <input type="checkbox" checked={quizFresh} onChange={(e) => setQuizFresh(e.target.checked)} />
+                <span>Generate fresh (bypass cache)</span>
+              </label>
+            </div>
+
+            {questions.length > 0 ? (
             <div className="space-y-4">
+              {Boolean(result?.cached) && (
+                <div className="text-[11px] font-medium" style={{ color: 'var(--accent-color)' }}>
+                  Served from smart cache (saved an AI API call). Toggle “Generate fresh” for new questions.
+                </div>
+              )}
               {questions.map((q, i) => {
-                const correct = String(q.correct_answer || q.answer || '').trim();
+                const qType = q.question_type || quizType;
+                const evalItem = quizEvaluation?.results[i];
+                const correctIdx = resolveCorrectIndex(q);
+                const correctText = evalItem?.correct_answer || resolveCorrectAnswerText(q);
+                const chosenIdx = quizSelections[i];
+                const isQuestionRight = evalItem
+                  ? evalItem.is_correct
+                  : quizSubmitted &&
+                    isMcqSelectionCorrect(
+                      q,
+                      chosenIdx,
+                      chosenIdx !== undefined ? q.options?.[chosenIdx] : undefined
+                    );
+                const displayOpts = qType === 'true_false' ? ['True', 'False'] : (q.options || []);
+                const isTextType = qType === 'fill_blank' || qType === 'short_answer' || qType === 'descriptive';
+
                 return (
                   <div key={i} className="panel-surface p-4 text-sm space-y-2.5">
-                    <div className="font-semibold" style={{ color: 'var(--text-primary)' }}>{i + 1}. {q.question}</div>
-                    <div className="grid sm:grid-cols-2 gap-2 text-xs">
-                      {q.options.map((opt, oi) => {
-                        const selected = quizSelections[i] === opt;
-                        const isRight = quizSubmitted && opt.trim().toLowerCase() === correct.toLowerCase();
-                        const isWrong = quizSubmitted && selected && !isRight;
-                        return (
-                          <button
-                            key={oi}
-                            type="button"
-                            disabled={quizSubmitted}
-                            onClick={() => setQuizSelections((prev) => ({ ...prev, [i]: opt }))}
-                            className="text-left px-3 py-2 rounded-lg border transition"
-                            style={{
-                              borderColor: isRight ? '#10B981' : isWrong ? '#EF4444' : selected ? 'var(--accent-color)' : 'var(--border-color)',
-                              background: isRight ? 'rgba(16,185,129,0.14)' : isWrong ? 'rgba(239,68,68,0.14)' : selected ? 'var(--accent-soft)' : 'transparent',
-                              color: 'var(--text-primary)',
-                            }}
-                          >
-                            {opt}
-                          </button>
-                        );
-                      })}
+                    <div className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                      {i + 1}. {q.question}
                     </div>
-                    {quizSubmitted && q.explanation && (
-                      <div className="text-xs pt-1" style={{ color: 'var(--text-muted)' }}>
-                        <strong>Explanation:</strong> {q.explanation}
+                    {isTextType ? (
+                      qType === 'descriptive' ? (
+                        <textarea
+                          rows={3}
+                          disabled={quizSubmitted}
+                          value={quizTextAnswers[i] || ''}
+                          onChange={(e) => setQuizTextAnswers((prev) => ({ ...prev, [i]: e.target.value }))}
+                          placeholder="Write your descriptive answer…"
+                          className="w-full px-3 py-2 rounded-lg text-xs input-surface"
+                        />
+                      ) : (
+                        <input
+                          type="text"
+                          disabled={quizSubmitted}
+                          value={quizTextAnswers[i] || ''}
+                          onChange={(e) => setQuizTextAnswers((prev) => ({ ...prev, [i]: e.target.value }))}
+                          placeholder={qType === 'fill_blank' ? 'Type the missing term…' : 'Type your short answer…'}
+                          className="w-full px-3 py-2 rounded-lg text-xs input-surface"
+                        />
+                      )
+                    ) : (
+                      <div className="grid sm:grid-cols-2 gap-2 text-xs">
+                        {displayOpts.map((opt, oi) => {
+                          const selected = chosenIdx === oi;
+                          const isRight = quizSubmitted && isMcqSelectionCorrect(q, oi, opt);
+                          const isWrong = quizSubmitted && selected && !isRight;
+                          return (
+                            <button
+                              key={oi}
+                              type="button"
+                              disabled={quizSubmitted}
+                              onClick={() => setQuizSelections((prev) => ({ ...prev, [i]: oi }))}
+                              className="text-left px-3 py-2 rounded-lg border transition"
+                              style={{
+                                borderColor: isRight ? '#10B981' : isWrong ? '#EF4444' : selected ? 'var(--accent-color)' : 'var(--border-color)',
+                                background: isRight ? 'rgba(16,185,129,0.14)' : isWrong ? 'rgba(239,68,68,0.14)' : selected ? 'var(--accent-soft)' : 'transparent',
+                                color: 'var(--text-primary)',
+                              }}
+                            >
+                              {opt}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                    {quizSubmitted && (
+                      <div className="text-xs pt-1 space-y-1" style={{ color: 'var(--text-muted)' }}>
+                        <div style={{ color: isQuestionRight ? '#10B981' : '#EF4444', fontWeight: 600 }}>
+                          {isQuestionRight
+                            ? 'Correct!'
+                            : `Incorrect · Correct answer: ${correctText || (correctIdx !== null ? `Option ${correctIdx + 1}` : 'Unavailable')}`}
+                        </div>
+                        {(evalItem?.explanation || q.explanation) && (
+                          <div>
+                            <strong>Explanation:</strong> {evalItem?.explanation || q.explanation}
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>
                 );
               })}
-              <div className="flex items-center justify-between pt-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
                 {!quizSubmitted ? (
-                  <button type="button" onClick={() => setQuizSubmitted(true)} className="px-4 py-2 rounded-xl text-sm font-semibold btn-accent">
-                    Submit Answers
+                  <button
+                    type="button"
+                    disabled={quizEvaluating}
+                    onClick={handleSubmitPracticeQuiz}
+                    className="px-4 py-2 rounded-xl text-sm font-semibold btn-accent"
+                  >
+                    {quizEvaluating ? 'Evaluating…' : 'Submit Answers'}
                   </button>
                 ) : (
-                  <div className="text-sm font-bold" style={{ color: 'var(--accent-color)' }}>
-                    Score: {quizScore} / {questions.length} ({Math.round((quizScore / questions.length) * 100)}%)
+                  <div className="text-sm font-bold flex flex-wrap gap-3" style={{ color: 'var(--accent-color)' }}>
+                    <span>
+                      Score: {quizScore} / {questions.length} ({quizEvaluation?.percentage ?? Math.round((quizScore / questions.length) * 100)}%)
+                    </span>
+                    {quizEvaluation && (
+                      <span className="text-xs font-medium" style={{ color: 'var(--text-muted)' }}>
+                        Correct: {quizEvaluation.correct_count} · Incorrect: {quizEvaluation.incorrect_count} · Unanswered: {quizEvaluation.unanswered_count}
+                      </span>
+                    )}
                   </div>
                 )}
               </div>
             </div>
-          ) : (
-            <p className="text-sm text-center py-10" style={{ color: 'var(--text-muted)' }}>Select a source to generate validated multiple-choice practice questions.</p>
-          )
+            ) : (
+              <p className="text-sm text-center py-8" style={{ color: 'var(--text-muted)' }}>
+                Select a source and generate unlimited untimed {quizType.replace('_', ' ')} practice questions.
+              </p>
+            )}
+          </div>
         )}
 
         {activeTab === 'study_guides' && (

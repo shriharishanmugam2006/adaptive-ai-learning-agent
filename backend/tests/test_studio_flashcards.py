@@ -79,6 +79,9 @@ class _FakeQuery:
     def order(self, *_args, **_kwargs):
         return self
 
+    def limit(self, *_args, **_kwargs):
+        return self
+
     def execute(self):
         return SimpleNamespace(data=self._rows)
 
@@ -91,6 +94,19 @@ class _FakeSupabase:
         if name == "documents":
             return _FakeQuery(self._docs)
         return _FakeQuery([])
+
+
+def _get_post_generate_endpoint(router):
+    """Support both stubbed dict routes (root .venv) and real FastAPI APIRoute lists (backend .venv)."""
+    routes = router.routes
+    if isinstance(routes, dict):
+        return routes[("POST", "/generate")]
+    for route in routes:
+        methods = getattr(route, "methods", set()) or set()
+        path = str(getattr(route, "path", "") or "")
+        if (path == "/generate" or path.endswith("/generate")) and "POST" in methods:
+            return route.endpoint
+    raise AssertionError("POST /generate endpoint not found on router")
 
 
 def test_flashcards_valid_response_passes_validation(monkeypatch) -> None:
@@ -119,7 +135,7 @@ def test_flashcards_valid_response_passes_validation(monkeypatch) -> None:
             "model_name": "gemini-test",
         },
     )
-    fn = studio_mod.flashcards_router.routes[("POST", "/generate")]
+    fn = _get_post_generate_endpoint(studio_mod.flashcards_router)
     payload = studio_mod.StudioGenerateRequest(document_ids=["doc-1"])
     out = fn(payload=payload, user=user)
     assert out["artifact_type"] == "flashcards"
@@ -132,7 +148,7 @@ def test_flashcards_empty_extracted_text_returns_400(monkeypatch) -> None:
     user = SimpleNamespace(user_id="user-1", access_token="tok")
     docs = [{"id": "doc-1", "filename": "empty.txt", "extracted_text": "   ", "sha256_hash": "x", "char_count": 0}]
     monkeypatch.setattr(studio_mod, "get_user_supabase_client", lambda _tok: _FakeSupabase(docs))
-    fn = studio_mod.flashcards_router.routes[("POST", "/generate")]
+    fn = _get_post_generate_endpoint(studio_mod.flashcards_router)
     with pytest.raises(studio_mod.HTTPException) as exc:
         fn(payload=studio_mod.StudioGenerateRequest(document_ids=["doc-1"]), user=user)
     assert exc.value.status_code == 400
@@ -148,7 +164,7 @@ def test_flashcards_missing_dependency_returns_503(monkeypatch) -> None:
         raise ModuleNotFoundError("No module named 'langchain_core'", name="langchain_core")
 
     monkeypatch.setattr(studio_mod, "generate_artifact", raise_missing)
-    fn = studio_mod.flashcards_router.routes[("POST", "/generate")]
+    fn = _get_post_generate_endpoint(studio_mod.flashcards_router)
     with pytest.raises(studio_mod.HTTPException) as exc:
         fn(payload=studio_mod.StudioGenerateRequest(document_ids=["doc-1"]), user=user)
     assert exc.value.status_code == 503
@@ -165,7 +181,7 @@ def test_flashcards_malformed_ai_payload_returns_502(monkeypatch) -> None:
         "generate_artifact",
         lambda **_kw: {"artifact_type": "flashcards", "content": [{"bad": "shape"}]},
     )
-    fn = studio_mod.flashcards_router.routes[("POST", "/generate")]
+    fn = _get_post_generate_endpoint(studio_mod.flashcards_router)
     with pytest.raises(studio_mod.HTTPException) as exc:
         fn(payload=studio_mod.StudioGenerateRequest(document_ids=["doc-1"]), user=user)
     assert exc.value.status_code == 502

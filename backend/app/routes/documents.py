@@ -3,7 +3,7 @@
 import sys
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from pydantic import BaseModel
 
 from backend.app.auth import AuthenticatedUser, get_current_user
@@ -26,12 +26,17 @@ class DocumentCreate(BaseModel):
 
 
 @router.get("")
-def list_documents(user: AuthenticatedUser = Depends(get_current_user)) -> dict:
+def list_documents(
+    limit: int = Query(default=100, ge=1, le=200),
+    user: AuthenticatedUser = Depends(get_current_user),
+) -> dict:
     sb = get_user_supabase_client(user.access_token)
     res = (
         sb.table("documents")
         .select("id,filename,file_type,file_size_bytes,page_count,word_count,created_at")
+        .eq("user_id", user.user_id)
         .order("created_at", desc=True)
+        .limit(limit)
         .execute()
     )
     return {"documents": res.data or []}

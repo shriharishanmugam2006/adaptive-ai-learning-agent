@@ -61,6 +61,7 @@ def _build_studio_router(prefix: str, tag: str, artifact_type: str) -> APIRouter
             .eq("user_id", user.user_id)
             .eq("artifact_type", artifact_type)
             .order("created_at", desc=True)
+            .limit(50)
             .execute()
         )
         return {"items": res.data or []}

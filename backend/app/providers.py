@@ -26,9 +26,10 @@ def generate_mcq_quiz(
     provider: Optional[str] = None,
     user_id: Optional[str] = None,
 ) -> Dict[str, Any]:
+    from backend.app.evaluator import enrich_quiz_payload
     from src.provider_manager import generate_quiz
 
-    return generate_quiz(
+    result = generate_quiz(
         document_text=document_text,
         difficulty=difficulty,
         num_questions=num_questions,
@@ -36,6 +37,9 @@ def generate_mcq_quiz(
         provider=provider,
         user_id=user_id,
     )
+    if isinstance(result, dict):
+        return enrich_quiz_payload(result)
+    return result
 
 
 def answer_chat(
