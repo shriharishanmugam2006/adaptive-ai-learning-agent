@@ -10,6 +10,7 @@ import streamlit as st
 from src.config import APP_NAME, SAMPLE_DOCS_DIR, get_db_path
 from src.database import Database
 from src.document_processor import DocumentProcessingError, process_uploaded_bytes
+from src.freellmapi_ai import start_freellmapi_in_background
 from src.job_queue import quiz_job_queue
 from src.oauth_auth import (
     extract_google_claims,
@@ -25,23 +26,27 @@ from src.views.history_page import render_history_page
 from src.views.quiz_page import render_quiz_page
 from src.views.results_page import render_results_page
 from src.views.settings_page import render_settings_page
+from src.views.spark_study_page import render_spark_study_page
+from src.views.trivia_page import render_trivia_page
 from src.views.upload_page import render_upload_page
 from src.views.workspace_page import render_workspace_page
 
 st.set_page_config(
-    page_title=f"{APP_NAME} – AI Learning Platform",
-    page_icon="◆",
+    page_title=f"{APP_NAME} – Learn Smarter. Understand Deeper.",
+    page_icon="🎓",
     layout="wide",
     initial_sidebar_state="expanded",
 )
 
 SIDEBAR_NAV = [
-    ("dashboard", "Dashboard"),
-    ("workspace", "AI Chat"),
-    ("upload", "Upload Documents"),
-    ("studio", "Learning Studio"),
-    ("history", "Quiz History"),
-    ("settings", "Settings"),
+    ("dashboard", "Home"),
+    ("upload", "My Library"),
+    ("workspace", "AI Workspace"),
+    ("spark", "Spark Study"),
+    ("trivia", "Trivia Time"),
+    ("quiz", "Quiz Arena"),
+    ("results", "Results & Analytics"),
+    ("settings", "Profile"),
 ]
 
 
@@ -60,6 +65,7 @@ def _get_db() -> Database:
         or not hasattr(db, "get_user_theme")
         or not hasattr(db, "get_user_theme_config")
         or not hasattr(db, "get_topic_performance")
+        or not hasattr(db, "get_resumable_activities")
     ):
         _get_cached_db.clear()
         db = _get_cached_db(db_path_str)
@@ -85,7 +91,7 @@ def _sync_google_oidc_session(db: Database) -> Optional[str]:
         theme_cfg = db.get_user_theme_config(user["id"])
         st.session_state["ui_theme"] = theme_cfg["mode"]
         st.session_state["ui_theme_config"] = theme_cfg
-        st.session_state["page"] = st.session_state.get("page", "dashboard")
+        st.session_state["page"] = st.session_state.get("page", "workspace")
         if "linked" in msg.lower():
             st.session_state["flash_info"] = msg
         st.session_state.pop("active_quiz", None)
@@ -103,28 +109,22 @@ def _provider_label(auth_provider: str) -> str:
 
 def _render_sidebar(db: Database, user: dict, current_page: str) -> List[int]:
     """Left SaaS sidebar: Navigation, Sources, quick theme toggle, profile & logout."""
-    summary = get_providers_summary(timeout=0.5)
     active_theme = get_active_theme()
     mode = get_effective_provider_mode(st.session_state.get("ai_provider_mode"))
     st.session_state.setdefault("ai_provider_mode", mode)
 
-    pill_text = (
-        f"● {html.escape(summary['active_label'])}"
-        if summary["any_ai_available"]
-        else "● Sample Preview"
-    )
-    pill_cls = "status-pill-live" if summary["any_ai_available"] else "status-pill-preview"
     provider_text = _provider_label(user.get("auth_provider", "local"))
-    selected_doc_ids: List[int] = []
 
     with st.sidebar:
         st.markdown(
             f"""
             <div class="saas-brand">
-                <div class="saas-logo">Q</div>
-                <div class="saas-brand-title">{APP_NAME}</div>
+                <div class="saas-logo">L</div>
+                <div>
+                    <div class="saas-brand-title">{APP_NAME}</div>
+                    <div class="sidebar-user-handle" style="margin-top:0;">Learn Smarter. Understand Deeper.</div>
+                </div>
             </div>
-            <span class="{pill_cls}">{pill_text}</span>
             """,
             unsafe_allow_html=True,
         )
@@ -155,98 +155,6 @@ def _render_sidebar(db: Database, user: dict, current_page: str) -> List[int]:
                 st.session_state["page"] = key
                 st.rerun()
 
-        st.divider()
-
-        # Uploaded documents as selectable AI sources (no notebooks)
-        st.markdown("<div class='saas-section-label'>Sources</div>", unsafe_allow_html=True)
-        sb_file = st.file_uploader(
-            "Add PDF or TXT",
-            type=["pdf", "txt"],
-            key="sidebar_source_uploader",
-            label_visibility="collapsed",
-        )
-        if sb_file is not None:
-            file_bytes = sb_file.getvalue()
-            if st.button("Add Source", key="btn_sb_add_source", type="primary", use_container_width=True):
-                try:
-                    extracted = process_uploaded_bytes(sb_file.name, file_bytes)
-                    doc_id = db.save_document(
-                        user_id=user["id"],
-                        filename=extracted.filename,
-                        file_type=extracted.file_type,
-                        file_size_bytes=extracted.file_size_bytes,
-                        page_count=extracted.page_count,
-                        extracted_text=extracted.text,
-                        sha256_hash=extracted.sha256_hash,
-                    )
-                    st.session_state["selected_doc_id"] = doc_id
-                    st.session_state[f"src_chk_{doc_id}"] = True
-                    st.toast(f"Added {extracted.filename}.")
-                    st.rerun()
-                except DocumentProcessingError as exc:
-                    st.error(str(exc))
-                except Exception as exc:
-                    st.error(f"Upload failed: {exc}")
-
-        docs = db.get_user_documents(user["id"], include_text=False)
-        if not docs:
-            st.caption("No documents uploaded yet.")
-            sample_path = SAMPLE_DOCS_DIR / "machine_learning_notes.txt"
-            if sample_path.exists():
-                if st.button("Load Sample Notes", key="btn_sb_sample", use_container_width=True):
-                    extracted = process_uploaded_bytes(sample_path.name, sample_path.read_bytes())
-                    doc_id = db.save_document(
-                        user_id=user["id"],
-                        filename=extracted.filename,
-                        file_type=extracted.file_type,
-                        file_size_bytes=extracted.file_size_bytes,
-                        page_count=extracted.page_count,
-                        extracted_text=extracted.text,
-                        sha256_hash=extracted.sha256_hash,
-                    )
-                    st.session_state["selected_doc_id"] = doc_id
-                    st.session_state[f"src_chk_{doc_id}"] = True
-                    st.rerun()
-        else:
-            st.caption(f"{len(docs)} source(s) available:")
-            for doc in docs:
-                d_id = doc["id"]
-                chk_key = f"src_chk_{d_id}"
-                if chk_key not in st.session_state:
-                    st.session_state[chk_key] = True
-                checked = st.checkbox(
-                    f"{doc['filename']} ({doc['word_count']:,}w)",
-                    key=chk_key,
-                )
-                if checked:
-                    selected_doc_ids.append(d_id)
-                row_prev, row_del = st.columns([1.2, 1.0], gap="small")
-                with row_prev:
-                    with st.popover("Preview", use_container_width=True, help=f"Preview {doc['filename']}"):
-                        full_d = db.get_document(user["id"], d_id)
-                        if full_d:
-                            st.markdown(f"**{full_d['filename']}**")
-                            st.caption(
-                                f"{full_d['file_type'].upper()} · {full_d['word_count']:,} words"
-                                + (f" · {full_d['page_count']} pages" if full_d.get("page_count") else "")
-                            )
-                            st.text_area(
-                                "Excerpt",
-                                value=full_d["extracted_text"][:1600],
-                                height=200,
-                                disabled=True,
-                                label_visibility="collapsed",
-                                key=f"prev_txt_{d_id}",
-                            )
-                with row_del:
-                    if st.button("Remove", key=f"sb_del_{d_id}", help=f"Remove {doc['filename']}", use_container_width=True):
-                        db.delete_document(user["id"], d_id)
-                        st.session_state.pop(chk_key, None)
-                        if st.session_state.get("selected_doc_id") == d_id:
-                            st.session_state.pop("selected_doc_id", None)
-                        st.toast("Document removed.")
-                        st.rerun()
-
         active_job = quiz_job_queue.get_user_latest_job(user["id"])
         if active_job and active_job["status"] in ("queued", "running"):
             st.caption(f"Quiz job {active_job['status']}: {active_job['title'][:22]}")
@@ -267,22 +175,25 @@ def _render_sidebar(db: Database, user: dict, current_page: str) -> List[int]:
         if st.button("Logout", key="btn_logout", use_container_width=True):
             perform_logout()
 
-    return selected_doc_ids
+    # Keep selected sources tracked in session state without querying docs on every unrelated page
+    return list(st.session_state.get("selected_source_ids") or [])
 
 
 def _render_top_bar(db: Database, user: dict, current_page: str) -> None:
     """Clean top navigation bar with page label and instant Moon/Sun theme switcher."""
     active_theme = get_active_theme()
     page_titles = {
-        "dashboard": "Dashboard",
-        "workspace": "AI Chat",
-        "upload": "Upload Documents",
+        "dashboard": "Home",
+        "workspace": "AI Workspace",
+        "spark": "Spark Study",
+        "trivia": "Trivia Time",
+        "upload": "My Library",
         "studio": "Learning Studio",
-        "generate": "Practice Quizzes",
-        "quiz": "Take Quiz",
-        "results": "Quiz Results",
+        "generate": "Generate Quiz",
+        "quiz": "Quiz Arena",
+        "results": "Results & Analytics",
         "history": "Quiz History",
-        "settings": "Settings",
+        "settings": "Profile",
     }
     col_lbl, col_sp, col_th = st.columns([3.0, 2.2, 1.35])
     with col_lbl:
@@ -318,7 +229,15 @@ def _render_top_bar(db: Database, user: dict, current_page: str) -> None:
                     st.rerun()
 
 
+@st.cache_resource(show_spinner=False)
+def _init_freellmapi_once() -> bool:
+    """Kick off optional non-blocking FreeLLMAPI auto-start once per server process."""
+    start_freellmapi_in_background(wait_seconds=20.0)
+    return True
+
+
 def main() -> None:
+    _init_freellmapi_once()
     db = _get_db()
 
     user = st.session_state.get("user")
@@ -340,8 +259,8 @@ def main() -> None:
     elif user and "ui_theme" not in st.session_state:
         st.session_state["ui_theme"] = db.get_user_theme(user["id"])
     elif not user and "ui_theme" not in st.session_state:
-        st.session_state["ui_theme"] = "dark"
-        st.session_state.setdefault("ui_theme_config", {"mode": "dark", "preset": "ocean_blue", "custom": {}})
+        st.session_state["ui_theme"] = "light"
+        st.session_state.setdefault("ui_theme_config", {"mode": "light", "preset": "modern_academic", "custom": {}})
 
     inject_css(get_active_theme())
 
@@ -353,10 +272,10 @@ def main() -> None:
     if flash:
         st.toast(flash)
 
-    current_page = st.session_state.get("page", "dashboard")
-    valid_pages = {"dashboard", "workspace", "upload", "studio", "generate", "quiz", "results", "history", "settings"}
+    current_page = st.session_state.get("page", "workspace")
+    valid_pages = {"dashboard", "workspace", "spark", "trivia", "upload", "studio", "generate", "quiz", "results", "history", "settings"}
     if current_page not in valid_pages:
-        current_page = "dashboard"
+        current_page = "workspace"
         st.session_state["page"] = current_page
 
     selected_doc_ids = _render_sidebar(db, user, current_page)
@@ -369,6 +288,10 @@ def main() -> None:
         render_dashboard_page(db, user)
     elif current_page == "workspace":
         render_workspace_page(db, user, selected_doc_ids, studio_landing=False)
+    elif current_page == "spark":
+        render_spark_study_page(db, user)
+    elif current_page == "trivia":
+        render_trivia_page(db, user)
     elif current_page == "studio":
         render_workspace_page(db, user, selected_doc_ids, studio_landing=True)
     elif current_page == "upload":

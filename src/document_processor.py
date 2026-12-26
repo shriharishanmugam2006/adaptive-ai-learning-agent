@@ -271,3 +271,134 @@ def truncate_for_context(text: str, max_chars: int = 12000) -> str:
         "[... concluding excerpt selected ...]\n\n"
         f"{text[-tail_len:].lstrip()}"
     )
+
+
+SPARK_SUPPORTED_EXTENSIONS = (".pdf", ".txt", ".pptx", ".docx")
+
+
+def _extract_pptx_bytes(data: bytes) -> Tuple[str, int]:
+    """Extract slide order, titles, body text, and speaker notes from a PPTX file."""
+    from pptx import Presentation
+
+    try:
+        prs = Presentation(io.BytesIO(data))
+    except Exception as exc:
+        raise DocumentProcessingError(
+            "Could not read the PowerPoint (.pptx) file. It may be corrupted or invalid."
+        ) from exc
+
+    slide_count = len(prs.slides)
+    if slide_count == 0:
+        raise DocumentProcessingError("The uploaded PowerPoint file contains 0 slides.")
+
+    chunks: list[str] = []
+    for idx, slide in enumerate(prs.slides, start=1):
+        parts: list[str] = [f"--- Slide {idx} ---"]
+        title_txt = ""
+        if slide.shapes.title and slide.shapes.title.has_text_frame:
+            title_txt = slide.shapes.title.text_frame.text.strip()
+            if title_txt:
+                parts.append(f"Title: {title_txt}")
+        for shape in slide.shapes:
+            if shape is slide.shapes.title:
+                continue
+            if getattr(shape, "has_text_frame", False):
+                txt = shape.text_frame.text.strip()
+                if txt and txt != title_txt:
+                    parts.append(txt)
+            elif getattr(shape, "has_table", False):
+                for row in shape.table.rows:
+                    row_txt = " | ".join(cell.text.strip() for cell in row.cells if cell.text.strip())
+                    if row_txt:
+                        parts.append(row_txt)
+        try:
+            if slide.has_notes_slide and slide.notes_slide.notes_text_frame:
+                notes = slide.notes_slide.notes_text_frame.text.strip()
+                if notes:
+                    parts.append(f"Speaker Notes: {notes}")
+        except Exception:
+            pass
+        if len(parts) > 1:
+            chunks.append("\n".join(parts))
+
+    combined = "\n\n".join(chunks).strip()
+    if not combined:
+        raise DocumentProcessingError(
+            "No readable text was found in this PowerPoint file."
+        )
+    return combined, slide_count
+
+
+def _extract_docx_bytes(data: bytes) -> str:
+    """Extract readable paragraphs, headings, and tables from a DOCX file."""
+    from docx import Document
+
+    try:
+        doc = Document(io.BytesIO(data))
+    except Exception as exc:
+        raise DocumentProcessingError(
+            "Could not read the Word (.docx) file. It may be corrupted or invalid."
+        ) from exc
+
+    parts: list[str] = []
+    for p in doc.paragraphs:
+        txt = p.text.strip()
+        if txt:
+            parts.append(txt)
+    for table in doc.tables:
+        for row in table.rows:
+            row_txt = " | ".join(cell.text.strip() for cell in row.cells if cell.text.strip())
+            if row_txt:
+                parts.append(row_txt)
+
+    combined = "\n\n".join(parts).strip()
+    if not combined:
+        raise DocumentProcessingError("No readable text was found in this Word (.docx) file.")
+    return combined
+
+
+def extract_spark_source_bytes(filename: str, data: bytes) -> ExtractedDocument:
+    """Extract clean text from PDF, TXT, PPTX, or DOCX bytes for Spark Study."""
+    if not filename or not filename.strip():
+        raise DocumentProcessingError("Missing filename.")
+    ext = Path(filename).suffix.lower()
+    if ext not in SPARK_SUPPORTED_EXTENSIONS:
+        raise DocumentProcessingError(
+            f"Unsupported file type '{ext or 'unknown'}'. Upload PDF, TXT, PPTX, or DOCX."
+        )
+    if len(data) <= 0:
+        raise DocumentProcessingError("The uploaded file is empty (0 bytes).")
+    if len(data) > MAX_UPLOAD_SIZE_BYTES:
+        raise DocumentProcessingError(
+            f"File exceeds the maximum allowed size of {MAX_UPLOAD_SIZE_MB} MB."
+        )
+
+    if ext in (".pdf", ".txt"):
+        return process_uploaded_bytes(filename, data)
+
+    page_count: Optional[int] = None
+    if ext == ".pptx":
+        raw_text, page_count = _extract_pptx_bytes(data)
+        file_type = "pptx"
+    else:
+        raw_text = _extract_docx_bytes(data)
+        file_type = "docx"
+
+    cleaned = clean_extracted_text(raw_text)
+    if len(cleaned) < MIN_DOCUMENT_CHARS:
+        raise DocumentProcessingError(
+            f"Extracted text is too short ({len(cleaned)} characters). "
+            f"Provide at least {MIN_DOCUMENT_CHARS} characters of study content."
+        )
+    words = len(cleaned.split())
+    return ExtractedDocument(
+        filename=Path(filename).name,
+        file_type=file_type,
+        file_size_bytes=len(data),
+        page_count=page_count,
+        text=cleaned,
+        char_count=len(cleaned),
+        word_count=words,
+        sha256_hash=hashlib.sha256(data).hexdigest(),
+        estimated_read_minutes=max(1, round(words / 200)),
+    )

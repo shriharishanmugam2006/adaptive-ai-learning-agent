@@ -44,6 +44,11 @@ def render_upload_page(db: Database, user: dict) -> None:
                         sha256_hash=extracted.sha256_hash,
                     )
                     st.session_state["selected_doc_id"] = doc_id
+                    cur_sel = list(st.session_state.get("selected_source_ids") or [])
+                    if doc_id not in cur_sel:
+                        cur_sel.append(doc_id)
+                    st.session_state["selected_source_ids"] = cur_sel
+                    st.session_state[f"ws_src_chk_{doc_id}"] = True
                     st.session_state[f"src_chk_{doc_id}"] = True
                     st.success(
                         f"Saved **{extracted.filename}** — extracted {extracted.word_count:,} words "
@@ -83,6 +88,11 @@ def render_upload_page(db: Database, user: dict) -> None:
                         sha256_hash=extracted.sha256_hash,
                     )
                     st.session_state["selected_doc_id"] = doc_id
+                    cur_sel = list(st.session_state.get("selected_source_ids") or [])
+                    if doc_id not in cur_sel:
+                        cur_sel.append(doc_id)
+                    st.session_state["selected_source_ids"] = cur_sel
+                    st.session_state[f"ws_src_chk_{doc_id}"] = True
                     st.session_state[f"src_chk_{doc_id}"] = True
                     st.success("Loaded **machine_learning_notes.txt**!")
                     st.rerun()
@@ -121,18 +131,33 @@ def render_upload_page(db: Database, user: dict) -> None:
     m3.metric("Characters", f"{doc['char_count']:,}")
     m4.metric("Pages", str(doc["page_count"]) if doc["page_count"] else "N/A")
 
-    a1, a2, a3 = st.columns([1.4, 1.4, 1.0])
+    a1, a2, a3, a4 = st.columns([1.3, 1.3, 1.3, 0.9])
     with a1:
         if st.button(
-            "Generate Quiz from This Document",
+            "Open in AI Workspace",
             type="primary",
+            use_container_width=True,
+            key="btn_doc_to_workspace",
+        ):
+            cur_sel = list(st.session_state.get("selected_source_ids") or [])
+            if doc["id"] not in cur_sel:
+                cur_sel.append(doc["id"])
+            st.session_state["selected_source_ids"] = cur_sel
+            st.session_state["selected_doc_id"] = doc["id"]
+            st.session_state[f"ws_src_chk_{doc['id']}"] = True
+            st.session_state.pop("active_studio_artifact", None)
+            st.session_state["page"] = "workspace"
+            st.rerun()
+    with a2:
+        if st.button(
+            "Generate Quiz from This Document",
             use_container_width=True,
             key="btn_doc_to_gen",
         ):
             st.session_state["selected_doc_id"] = doc["id"]
             st.session_state["page"] = "generate"
             st.rerun()
-    with a2:
+    with a3:
         st.download_button(
             "Download Extracted Text (.txt)",
             data=doc["extracted_text"].encode("utf-8"),
@@ -140,10 +165,14 @@ def render_upload_page(db: Database, user: dict) -> None:
             mime="text/plain",
             use_container_width=True,
         )
-    with a3:
+    with a4:
         if st.button("Delete Document", use_container_width=True, key=f"del_doc_{doc['id']}"):
             db.delete_document(user["id"], doc["id"])
             st.session_state.pop("selected_doc_id", None)
+            st.session_state["selected_source_ids"] = [
+                x for x in (st.session_state.get("selected_source_ids") or []) if x != doc["id"]
+            ]
+            st.session_state.pop(f"ws_src_chk_{doc['id']}", None)
             st.toast("Document deleted.")
             st.rerun()
 

@@ -96,11 +96,41 @@ class SlideItem(BaseModel):
     bullets: List[str] = Field(description="3 to 4 crisp bullet points.")
     visual_idea: str = Field(description="Suggested diagram, chart, or visual cue for this slide.")
     speaker_notes: str = Field(description="2 concise sentences the student can say while presenting.")
+    layout: str = Field(
+        default="concepts",
+        description="One of: title, concepts, visual, comparison, process, timeline, diagram, example, summary.",
+    )
+    key_takeaway: str = Field(
+        default="",
+        description="One concise memorable takeaway sentence for this slide.",
+    )
+    concept_details: str = Field(
+        default="",
+        description="Optional expandable deeper explanation strictly grounded in the sources.",
+    )
+    quiz_question: str = Field(
+        default="",
+        description="Optional brief knowledge-check question testing this slide's concept.",
+    )
+    quiz_answer: str = Field(
+        default="",
+        description="Concise answer/explanation for quiz_question.",
+    )
+    source_ref: str = Field(
+        default="",
+        description="Filename of the provided source supporting this slide (never fabricate).",
+    )
 
 
 class PresentationPayload(BaseModel):
     deck_title: str = Field(description="Presentation title.")
-    slides: List[SlideItem] = Field(description="6 to 8 well-structured study slides.")
+    slides: List[SlideItem] = Field(description="Well-structured study slides with varied layouts.")
+    subtitle: str = Field(default="", description="Short presentation subtitle.")
+    audience: str = Field(default="", description="Target audience level.")
+    style: str = Field(default="", description="Presentation style.")
+    depth: str = Field(default="", description="Content depth.")
+    language: str = Field(default="English", description="Language used.")
+    source_files: List[str] = Field(default_factory=list, description="Exact source filenames used.")
 
 
 def compute_docs_hash(docs: List[Dict[str, Any]]) -> str:
@@ -243,6 +273,7 @@ def _run_guarded_llm(
         provider={
             "gemini_ai": "gemini",
             "openrouter_ai": "openrouter",
+            "freellmapi_ai": "freellmapi",
             "local_ai": "local",
         }.get(provider_source, PROVIDER_AUTO),
         user_id=user_id,
@@ -354,13 +385,14 @@ def stream_guarded_chat(
     mode = {
         "gemini_ai": "gemini",
         "openrouter_ai": "openrouter",
+        "freellmapi_ai": "freellmapi",
         "local_ai": "local",
     }.get(source_key, PROVIDER_AUTO)
     from src.api_manager import RateLimitExceededError, QuotaExceededError, TransientAPIError, concurrency_coordinator, rate_limiter
     from src.config import get_rate_limit_config
     from src.local_ai import local_concurrency
 
-    if source_key in ("openrouter_ai", "gemini_ai"):
+    if source_key in ("openrouter_ai", "gemini_ai", "freellmapi_ai"):
         rl_cfg = get_rate_limit_config()
         api_monitor.inc("total_requests")
         with concurrency_coordinator.acquire(
@@ -402,6 +434,7 @@ def generate_studio_artifact(
     db: Any,
     provider: Optional[str] = None,
     bypass_cache: bool = False,
+    presentation_options: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Generate (or load cached) Learning Studio artifact via centralized provider manager."""
     valid_types = (
@@ -527,11 +560,31 @@ def generate_studio_artifact(
         result = wrapped["result"]
         content_data = result.model_dump() if isinstance(result, InfographicPayload) else dict(result)
     elif artifact_type == "presentation":
+        opts = presentation_options or {}
+        num_slides = max(4, min(12, int(opts.get("num_slides") or 7)))
+        custom_title = str(opts.get("title") or "").strip()
+        audience = str(opts.get("audience") or "Undergraduate").strip()
+        style = str(opts.get("style") or "Modern Academic").strip()
+        depth = str(opts.get("depth") or "Balanced").strip()
+        language = str(opts.get("language") or "English").strip()
+        src_names = [str(d.get("filename", "")).strip() for d in selected_docs if d.get("filename")]
+        title_hint = f"Use the deck title '{custom_title}'." if custom_title else ""
+        src_hint = (
+            f"Allowed source filenames for source_ref (never invent others): {', '.join(src_names)}."
+            if src_names
+            else "Leave source_ref empty if no filename is provided."
+        )
         messages = [
             SystemMessage(
                 content=(
-                    "Create a clean 6-to-8 slide academic presentation strictly grounded in the sources. "
-                    "Each slide needs slide_number, title, 3-4 crisp bullets, visual_idea, and concise speaker_notes."
+                    f"Create a clean {num_slides}-slide educational presentation strictly grounded in the sources. "
+                    f"Audience: {audience}. Style: {style}. Content depth: {depth}. Language: {language}. "
+                    f"{title_hint} "
+                    "Vary slide layout values across: title, concepts, visual, comparison, process, timeline, diagram, example, summary. "
+                    "Avoid repetitive layouts and dense walls of text. Keep 3-4 crisp bullets per slide. "
+                    "Include a concise key_takeaway, expandable concept_details, speaker_notes, and on at least 2-3 slides "
+                    "include a helpful quiz_question and quiz_answer for student knowledge checks. "
+                    f"{src_hint} Preserve accurate terminology and do not fabricate facts or citations."
                 )
             ),
             HumanMessage(content=f"Sources:\n{context}"),
@@ -544,6 +597,30 @@ def generate_studio_artifact(
         )
         result = wrapped["result"]
         content_data = result.model_dump() if isinstance(result, PresentationPayload) else dict(result)
+        if custom_title:
+            content_data["deck_title"] = custom_title
+        content_data.setdefault("audience", audience)
+        content_data.setdefault("style", style)
+        content_data.setdefault("depth", depth)
+        content_data.setdefault("language", language)
+        content_data["source_files"] = src_names
+        # Sanitize any fabricated source_ref not in selected_docs and deduplicate slide titles
+        allowed_lower = {n.lower(): n for n in src_names}
+        deduped_slides: List[Dict[str, Any]] = []
+        seen_titles: set[str] = set()
+        for s in content_data.get("slides", []):
+            title_norm = re.sub(r"\s+", " ", str(s.get("title") or "").strip().lower())
+            if title_norm and title_norm in seen_titles:
+                continue
+            if title_norm:
+                seen_titles.add(title_norm)
+            ref = str(s.get("source_ref") or "").strip()
+            s["source_ref"] = allowed_lower.get(ref.lower(), "") if ref else ""
+            s["slide_number"] = len(deduped_slides) + 1
+            deduped_slides.append(s)
+        content_data["slides"] = deduped_slides
+        if custom_title:
+            titles["presentation"] = custom_title
     elif artifact_type == "topics":
         messages = [
             SystemMessage(

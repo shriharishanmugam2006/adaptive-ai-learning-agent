@@ -1,10 +1,10 @@
-# QUIZ AI – AI-Based Automatic Quiz Generation System
+# LUMINA AI — Learn Smarter. Test Better.
 
-An AI-powered quiz generation web application that converts student study materials into interactive multiple-choice quizzes. It uses Python, Streamlit, Google Gemini AI, LangChain, LangGraph, and SQLite.
+An AI-powered learning and quiz generation platform that converts student study materials into interactive quizzes, trivia, flashcards, study guides, mind maps, infographics, and presentations. It includes a React + TypeScript frontend, FastAPI + Supabase backend, and the preserved Streamlit application.
 
 ## 1. Project Overview
 
-QUIZ AI helps students practise and evaluate their knowledge by automatically generating quizzes from uploaded PDF and TXT study materials.
+LUMINA AI helps students practise and evaluate their knowledge by automatically generating quizzes and interactive study materials from uploaded PDF, TXT, DOCX, and PPTX study documents.
 
 Students can upload notes, generate questions, attend quizzes, view scores, and review previous attempts.
 

@@ -14,6 +14,7 @@ from src.styles import (
     format_duration,
     get_active_theme,
     get_theme_tokens,
+    render_empty_state,
     render_hero,
     source_badge_html,
     style_altair_chart,
@@ -30,10 +31,17 @@ def render_history_page(db: Database, user: dict) -> None:
     attempts = db.get_user_attempts(user["id"])
 
     if not attempts:
-        st.info("You haven't completed any quizzes yet. Once you submit a quiz, it will appear here.")
-        if st.button("Generate Your First Quiz", type="primary"):
-            st.session_state["page"] = "generate"
-            st.rerun()
+        render_empty_state(
+            "history",
+            "No completed quizzes yet",
+            "You haven't completed any quizzes yet. Once you submit a quiz, it will appear here.",
+        )
+        st.markdown("<div style='height:0.65rem;'></div>", unsafe_allow_html=True)
+        _, btn_col, _ = st.columns([1.2, 1.0, 1.2])
+        with btn_col:
+            if st.button("Generate Your First Quiz", type="primary", use_container_width=True):
+                st.session_state["page"] = "generate"
+                st.rerun()
         return
 
     # Filters

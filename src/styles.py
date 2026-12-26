@@ -11,106 +11,106 @@ import streamlit as st
 THEMES: Dict[str, Dict[str, str]] = {
     "dark": {
         "name": "dark",
-        "bg": "#111827",
-        "sidebar": "#151D2E",
-        "panel": "#182235",
-        "card": "#202D42",
-        "card_hover": "#273750",
-        "input_bg": "#151D2E",
-        "accent": "#7898FF",
-        "accent_hover": "#8EA9FF",
-        "accent_soft": "rgba(120, 152, 255, 0.14)",
-        "accent_text": "#A5BCFF",
-        "secondary": "#A78BFA",
-        "secondary_soft": "rgba(167, 139, 250, 0.15)",
-        "secondary_text": "#C4B5FD",
+        "bg": "#0F172A",
+        "sidebar": "#111827",
+        "panel": "#1E293B",
+        "card": "#1E293B",
+        "card_hover": "#273449",
+        "input_bg": "#273449",
+        "accent": "#A78BFA",
+        "accent_hover": "#C4B5FD",
+        "accent_soft": "rgba(167, 139, 250, 0.16)",
+        "accent_text": "#C4B5FD",
+        "secondary": "#8B5CF6",
+        "secondary_soft": "rgba(139, 92, 246, 0.18)",
+        "secondary_text": "#DDD6FE",
         "teal": "#5EEAD4",
         "orange": "#FDBA74",
         "heading": "#F8FAFC",
         "body": "#F8FAFC",
         "text_secondary": "#CBD5E1",
         "muted": "#94A3B8",
-        "border": "#344258",
-        "border_strong": "#475975",
-        "btn_primary": "#4263EB",
-        "btn_primary_hover": "#5372EE",
+        "border": "#334155",
+        "border_strong": "#475569",
+        "btn_primary": "#6D28D9",
+        "btn_primary_hover": "#7C3AED",
         "btn_text": "#FFFFFF",
-        "shadow": "0 1px 3px rgba(0, 0, 0, 0.30), 0 8px 22px rgba(0, 0, 0, 0.22)",
-        "shadow_sm": "0 1px 2px rgba(0, 0, 0, 0.24)",
-        "success": "#5EEAD4",
-        "success_soft": "rgba(94, 234, 212, 0.14)",
-        "success_text": "#5EEAD4",
-        "warning": "#FDBA74",
-        "warning_soft": "rgba(253, 186, 116, 0.14)",
-        "warning_text": "#FDBA74",
-        "danger": "#FCA5A5",
-        "danger_soft": "rgba(252, 165, 165, 0.14)",
+        "shadow": "0 4px 20px rgba(0, 0, 0, 0.30)",
+        "shadow_sm": "0 2px 8px rgba(0, 0, 0, 0.24)",
+        "success": "#34D399",
+        "success_soft": "rgba(52, 211, 153, 0.15)",
+        "success_text": "#6EE7B7",
+        "warning": "#FBBF24",
+        "warning_soft": "rgba(251, 191, 36, 0.15)",
+        "warning_text": "#FCD34D",
+        "danger": "#F87171",
+        "danger_soft": "rgba(248, 113, 113, 0.15)",
         "danger_text": "#FCA5A5",
-        "info_bg": "rgba(120, 152, 255, 0.12)",
-        "info_border": "rgba(120, 152, 255, 0.36)",
-        "info_text": "#E2E8F0",
-        "chart_grid": "#2A384F",
-        "chart_domain": "#344258",
-        "chart_fill_top": "rgba(120, 152, 255, 0.26)",
-        "chart_fill_bot": "rgba(167, 139, 250, 0.02)",
-        "tab_bg": "#151D2E",
-        "popover_bg": "#182235",
-        "user_bubble": "rgba(120, 152, 255, 0.11)",
-        "assistant_bubble": "#202D42",
-        "code_bg": "#111827",
-        "radio_ring": "#64748B",
-        "radio_bg": "#151D2E",
+        "info_bg": "rgba(167, 139, 250, 0.14)",
+        "info_border": "rgba(167, 139, 250, 0.38)",
+        "info_text": "#F8FAFC",
+        "chart_grid": "#334155",
+        "chart_domain": "#475569",
+        "chart_fill_top": "rgba(167, 139, 250, 0.26)",
+        "chart_fill_bot": "rgba(139, 92, 246, 0.02)",
+        "tab_bg": "#111827",
+        "popover_bg": "#1E293B",
+        "user_bubble": "rgba(167, 139, 250, 0.14)",
+        "assistant_bubble": "#1E293B",
+        "code_bg": "#0F172A",
+        "radio_ring": "#94A3B8",
+        "radio_bg": "#1E293B",
     },
     "light": {
         "name": "light",
-        "bg": "#F7F7F4",
+        "bg": "#FAF9FF",
         "sidebar": "#FFFFFF",
-        "panel": "#F2F3F7",
+        "panel": "#F3E8FF",
         "card": "#FFFFFF",
-        "card_hover": "#F8F9FC",
+        "card_hover": "#F5F3FF",
         "input_bg": "#FFFFFF",
-        "accent": "#4263EB",
-        "accent_hover": "#3451D1",
-        "accent_soft": "rgba(66, 99, 235, 0.09)",
-        "accent_text": "#364FC7",
-        "secondary": "#8067D8",
-        "secondary_soft": "rgba(128, 103, 216, 0.10)",
-        "secondary_text": "#674EC4",
-        "teal": "#239B91",
-        "orange": "#E9A34A",
-        "heading": "#202B45",
-        "body": "#202B45",
-        "text_secondary": "#667085",
-        "muted": "#667085",
-        "border": "#E5E7EB",
-        "border_strong": "#D1D5DB",
-        "btn_primary": "#4263EB",
-        "btn_primary_hover": "#3451D1",
+        "accent": "#6D28D9",
+        "accent_hover": "#5B21B6",
+        "accent_soft": "#EDE9FE",
+        "accent_text": "#6D28D9",
+        "secondary": "#8B5CF6",
+        "secondary_soft": "rgba(139, 92, 246, 0.10)",
+        "secondary_text": "#6D28D9",
+        "teal": "#10B981",
+        "orange": "#F59E0B",
+        "heading": "#1E1B4B",
+        "body": "#1E1B4B",
+        "text_secondary": "#475569",
+        "muted": "#475569",
+        "border": "#E9E5F5",
+        "border_strong": "#D8D0EE",
+        "btn_primary": "#6D28D9",
+        "btn_primary_hover": "#5B21B6",
         "btn_text": "#FFFFFF",
-        "shadow": "0 1px 2px rgba(32, 43, 69, 0.04), 0 6px 16px rgba(32, 43, 69, 0.05)",
-        "shadow_sm": "0 1px 2px rgba(32, 43, 69, 0.04)",
-        "success": "#239B91",
-        "success_soft": "rgba(35, 155, 145, 0.10)",
-        "success_text": "#17766E",
-        "warning": "#B4690E",
-        "warning_soft": "rgba(233, 163, 74, 0.13)",
-        "warning_text": "#925409",
+        "shadow": "0 4px 20px rgba(109, 40, 217, 0.06)",
+        "shadow_sm": "0 2px 10px rgba(109, 40, 217, 0.04)",
+        "success": "#047857",
+        "success_soft": "rgba(16, 185, 129, 0.12)",
+        "success_text": "#065F46",
+        "warning": "#B45309",
+        "warning_soft": "rgba(245, 158, 11, 0.14)",
+        "warning_text": "#92400E",
         "danger": "#B91C1C",
-        "danger_soft": "rgba(185, 28, 28, 0.09)",
-        "danger_text": "#B91C1C",
-        "info_bg": "#EEF2FF",
-        "info_border": "#C7D2FE",
-        "info_text": "#202B45",
-        "chart_grid": "#E5E7EB",
-        "chart_domain": "#D1D5DB",
-        "chart_fill_top": "rgba(66, 99, 235, 0.18)",
-        "chart_fill_bot": "rgba(128, 103, 216, 0.02)",
-        "tab_bg": "#EAECEF",
+        "danger_soft": "rgba(239, 68, 68, 0.10)",
+        "danger_text": "#991B1B",
+        "info_bg": "#F3E8FF",
+        "info_border": "#DDD6FE",
+        "info_text": "#1E1B4B",
+        "chart_grid": "#E9E5F5",
+        "chart_domain": "#CBD5E1",
+        "chart_fill_top": "rgba(109, 40, 217, 0.18)",
+        "chart_fill_bot": "rgba(139, 92, 246, 0.02)",
+        "tab_bg": "#EDE9FE",
         "popover_bg": "#FFFFFF",
-        "user_bubble": "#EEF2FF",
+        "user_bubble": "#F3E8FF",
         "assistant_bubble": "#FFFFFF",
-        "code_bg": "#F2F3F7",
-        "radio_ring": "#9CA3AF",
+        "code_bg": "#F5F3FF",
+        "radio_ring": "#6D28D9",
         "radio_bg": "#FFFFFF",
     },
 }
@@ -153,6 +153,16 @@ _SVG_PATHS: Dict[str, str] = {
 
 
 THEME_PRESETS: Dict[str, Dict[str, str]] = {
+    "modern_academic": {
+        "name": "Modern Academic",
+        "description": "Default lavender & deep purple",
+        "dark_primary": "#A78BFA",
+        "dark_secondary": "#8B5CF6",
+        "dark_button": "#7C3AED",
+        "light_primary": "#8B5CF6",
+        "light_secondary": "#6D28D9",
+        "light_button": "#8B5CF6",
+    },
     "soft_academic": {
         "name": "Soft Academic",
         "description": "Default blue, purple & teal",
@@ -340,12 +350,28 @@ def svg_icon(name: str, size: int = 16, color: str = "currentColor") -> str:
     )
 
 
-def build_css(theme: str = "dark") -> str:
-    """Generate the centralized SaaS CSS stylesheet for Dark or Light mode."""
+@st.cache_data(max_entries=16, show_spinner=False)
+def _build_css_cached(
+    theme: str,
+    accent: str,
+    secondary: str,
+    btn_primary: str,
+    accent_soft: str,
+) -> str:
     t = get_theme_tokens(theme)
+    return _build_css_impl(t)
+
+
+def build_css(theme: str = "dark") -> str:
+    """Generate (cached) centralized SaaS CSS stylesheet for Dark or Light mode."""
+    t = get_theme_tokens(theme)
+    return _build_css_cached(t["name"], t["accent"], t["secondary"], t["btn_primary"], t["accent_soft"])
+
+
+def _build_css_impl(t: Dict[str, str]) -> str:
     return f"""
 <style>
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Poppins:wght@500;600;700;800&display=swap');
 
 :root {{
     /* Requested canonical CSS variables */
@@ -411,8 +437,16 @@ html, body, [class*="css"] {{
 }}
 
 .stApp h1, .stApp h2, .stApp h3, .stApp h4, .stApp h5, .stApp h6 {{
+    font-family: 'Poppins', 'Inter', sans-serif !important;
     color: var(--heading) !important;
     letter-spacing: -0.02em;
+}}
+
+@media (prefers-reduced-motion: reduce) {{
+    *, *::before, *::after {{
+        animation-duration: 0.01ms !important;
+        transition-duration: 0.01ms !important;
+    }}
 }}
 
 /* Hide Streamlit chrome clutter */
@@ -467,13 +501,13 @@ small {{
     font-size: 0.84rem !important;
 }}
 
-/* Layout spacing */
+/* Layout spacing — spacious center workspace */
 .block-container {{
-    padding-top: 3.3rem !important;
-    padding-bottom: 2.2rem !important;
-    padding-left: 1.7rem !important;
-    padding-right: 1.7rem !important;
-    max-width: 1480px !important;
+    padding-top: 2.85rem !important;
+    padding-bottom: 1.8rem !important;
+    padding-left: 1.35rem !important;
+    padding-right: 1.35rem !important;
+    max-width: 1520px !important;
 }}
 
 /* Top bar */
@@ -485,14 +519,16 @@ small {{
     padding-top: 0.42rem;
 }}
 
-/* Sidebar surface */
+/* Sidebar surface — compact 215px Scholar AI layout */
 section[data-testid="stSidebar"] {{
     background-color: var(--bg-secondary) !important;
     border-right: 1px solid var(--border-color) !important;
+    min-width: 215px !important;
+    max-width: 225px !important;
 }}
 
 section[data-testid="stSidebar"] [data-testid="stSidebarContent"] {{
-    padding: 0.9rem 0.92rem 1rem 0.92rem !important;
+    padding: 0.85rem 0.72rem 0.9rem 0.72rem !important;
 }}
 
 section[data-testid="stSidebar"] [data-testid="stVerticalBlock"] {{
@@ -569,8 +605,10 @@ section[data-testid="stSidebar"] .stButton > button:not([kind="primary"]) {{
     box-shadow: none !important;
     color: var(--text-secondary) !important;
     justify-content: flex-start !important;
-    padding: 0.42rem 0.72rem !important;
-    font-size: 0.84rem !important;
+    padding: 0.5rem 0.78rem !important;
+    min-height: 44px !important;
+    border-radius: 10px !important;
+    font-size: 0.86rem !important;
 }}
 
 section[data-testid="stSidebar"] .stButton > button:not([kind="primary"]) p,
@@ -580,13 +618,13 @@ section[data-testid="stSidebar"] .stButton > button:not([kind="primary"]) span {
 
 section[data-testid="stSidebar"] .stButton > button:not([kind="primary"]):hover {{
     background-color: var(--accent-soft) !important;
-    color: var(--heading) !important;
-    border-color: var(--border-color) !important;
+    color: var(--accent-text) !important;
+    border-color: transparent !important;
 }}
 
 section[data-testid="stSidebar"] .stButton > button:not([kind="primary"]):hover p,
 section[data-testid="stSidebar"] .stButton > button:not([kind="primary"]):hover span {{
-    color: var(--heading) !important;
+    color: var(--accent-text) !important;
 }}
 
 /* Sidebar horizontal-row action buttons (Preview / Remove) get visible card fill */
@@ -610,17 +648,16 @@ section[data-testid="stSidebar"] [data-testid="stHorizontalBlock"] .stButton > b
 /* Primary buttons — ALWAYS crisp #FFFFFF on #5277C3 (Dark) / #315EBA (Light) */
 button[data-testid="stBaseButton-primary"],
 button[kind="primary"],
-.stFormSubmitButton > button,
-section[data-testid="stSidebar"] .stButton > button[kind="primary"] {{
+.stFormSubmitButton > button {{
     background-color: var(--btn-primary) !important;
     border: 1px solid var(--btn-primary) !important;
     color: var(--button-text) !important;
     border-radius: 10px !important;
     font-weight: 600 !important;
-    font-size: 0.83rem !important;
-    padding: 0.42rem 0.86rem !important;
-    min-height: 2.18rem !important;
-    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14) !important;
+    font-size: 0.84rem !important;
+    padding: 0.46rem 0.92rem !important;
+    min-height: 2.25rem !important;
+    box-shadow: 0 2px 8px rgba(109, 40, 217, 0.16) !important;
     transition: background-color 140ms ease, border-color 140ms ease !important;
 }}
 
@@ -629,19 +666,49 @@ button[data-testid="stBaseButton-primary"] span,
 button[kind="primary"] p,
 button[kind="primary"] span,
 .stFormSubmitButton > button p,
-.stFormSubmitButton > button span,
-section[data-testid="stSidebar"] .stButton > button[kind="primary"] p,
-section[data-testid="stSidebar"] .stButton > button[kind="primary"] span {{
+.stFormSubmitButton > button span {{
     color: var(--button-text) !important;
 }}
 
 button[data-testid="stBaseButton-primary"]:hover,
 button[kind="primary"]:hover,
-.stFormSubmitButton > button:hover,
-section[data-testid="stSidebar"] .stButton > button[kind="primary"]:hover {{
+.stFormSubmitButton > button:hover {{
     background-color: var(--btn-primary-hover) !important;
     border-color: var(--btn-primary-hover) !important;
     color: var(--button-text) !important;
+}}
+
+section[data-testid="stSidebar"] .stButton > button[kind="primary"] {{
+    background-color: var(--accent-soft) !important;
+    border: 1px solid var(--border-color) !important;
+    color: var(--accent-text) !important;
+    border-radius: 10px !important;
+    font-weight: 600 !important;
+    min-height: 44px !important;
+    padding: 0.5rem 0.78rem !important;
+    justify-content: flex-start !important;
+    box-shadow: none !important;
+}}
+
+section[data-testid="stSidebar"] .stButton > button[kind="primary"] p,
+section[data-testid="stSidebar"] .stButton > button[kind="primary"] span {{
+    color: var(--accent-text) !important;
+}}
+
+section[data-testid="stSidebar"] .stButton > button[kind="primary"]:hover {{
+    background-color: var(--accent-soft) !important;
+    border-color: var(--accent-color) !important;
+    color: var(--accent-text) !important;
+}}
+
+/* Accessible keyboard focus indicators in both Light & Dark modes */
+button:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible,
+[role="tab"]:focus-visible {{
+    outline: 2px solid var(--accent-color) !important;
+    outline-offset: 2px !important;
 }}
 
 button:disabled,
@@ -688,11 +755,29 @@ div[data-baseweb="popover"] > div {{
     border-radius: 12px !important;
 }}
 
-/* Inputs, selects & placeholders */
-.stTextInput > div > div > input,
-.stTextArea > div > div > textarea,
-.stNumberInput > div > div > input,
+/* Inputs, selects & placeholders — single clean border on outer flex container */
+.stTextInput [data-baseweb="input"],
+.stNumberInput [data-baseweb="input"],
 div[data-baseweb="select"] > div {{
+    background-color: var(--input-bg) !important;
+    color: var(--heading) !important;
+    border: 1px solid var(--border-strong) !important;
+    border-radius: 10px !important;
+    font-size: 0.88rem !important;
+    align-items: center !important;
+    overflow: hidden !important;
+}}
+
+.stTextInput [data-baseweb="input"] input,
+.stNumberInput [data-baseweb="input"] input {{
+    background-color: transparent !important;
+    color: var(--heading) !important;
+    border: none !important;
+    box-shadow: none !important;
+    outline: none !important;
+}}
+
+.stTextArea > div > div > textarea {{
     background-color: var(--input-bg) !important;
     color: var(--heading) !important;
     border: 1px solid var(--border-strong) !important;
@@ -707,7 +792,7 @@ div[data-baseweb="select"] > div {{
 }}
 
 /* Password focus & visibility eye toggle button (matches Light & Dark inputs) */
-.stTextInput > div > div > input:focus,
+.stTextInput [data-baseweb="input"]:focus-within,
 .stTextArea > div > div > textarea:focus {{
     border-color: var(--accent-color) !important;
     box-shadow: 0 0 0 2px var(--accent-soft) !important;
@@ -716,10 +801,15 @@ div[data-baseweb="select"] > div {{
 [data-baseweb="input"] button,
 button[aria-label*="password" i],
 .stTextInput button {{
-    background-color: var(--input-bg) !important;
+    background-color: transparent !important;
     color: var(--text-secondary) !important;
     border: none !important;
     border-left: 1px solid var(--border-color) !important;
+    border-radius: 0 !important;
+    margin: 0 !important;
+    padding: 0 0.65rem !important;
+    height: 100% !important;
+    box-shadow: none !important;
 }}
 
 [data-baseweb="input"] button svg,
@@ -1584,12 +1674,8 @@ def difficulty_badge_html(difficulty: str) -> str:
 
 
 def source_badge_html(source: str) -> str:
-    if source == "openrouter_ai":
-        return '<span class="badge badge-openrouter">OpenRouter AI</span>'
-    if source == "gemini_ai":
-        return '<span class="badge badge-ai">Gemini AI</span>'
-    if source == "local_ai":
-        return '<span class="badge badge-local">Local AI</span>'
+    if source in ("openrouter_ai", "gemini_ai", "local_ai"):
+        return '<span class="badge badge-ai">AI Generated</span>'
     return '<span class="badge badge-sample">Sample Preview</span>'
 
 

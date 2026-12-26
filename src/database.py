@@ -203,6 +203,32 @@ class Database:
 
             conn.execute(
                 """
+                CREATE TABLE IF NOT EXISTS learning_activities (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER NOT NULL,
+                    activity_type TEXT NOT NULL,
+                    resource_key TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    document_id INTEGER,
+                    status TEXT NOT NULL DEFAULT 'in_progress',
+                    progress_pct REAL NOT NULL DEFAULT 0.0,
+                    progress_label TEXT,
+                    state_json TEXT,
+                    created_at TEXT NOT NULL,
+                    last_accessed_at TEXT NOT NULL,
+                    completed_at TEXT,
+                    UNIQUE (user_id, activity_type, resource_key),
+                    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+                )
+                """
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_learning_activities_user_status "
+                "ON learning_activities(user_id, status, last_accessed_at DESC)"
+            )
+
+            conn.execute(
+                """
                 CREATE TABLE IF NOT EXISTS documents (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     user_id INTEGER NOT NULL,
@@ -231,7 +257,7 @@ class Database:
                     difficulty TEXT NOT NULL CHECK (difficulty IN ('easy', 'medium', 'hard')),
                     question_count INTEGER NOT NULL,
                     time_limit_minutes INTEGER NOT NULL,
-                    source TEXT NOT NULL CHECK (source IN ('openrouter_ai', 'gemini_ai', 'local_ai', 'sample_preview')),
+                    source TEXT NOT NULL CHECK (source IN ('openrouter_ai', 'gemini_ai', 'freellmapi_ai', 'local_ai', 'sample_preview')),
                     model_name TEXT,
                     created_at TEXT NOT NULL,
                     FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE,
@@ -396,7 +422,7 @@ class Database:
                     content_hash TEXT NOT NULL,
                     difficulty TEXT NOT NULL CHECK (difficulty IN ('easy', 'medium', 'hard')),
                     topic_focus_norm TEXT NOT NULL DEFAULT '',
-                    source TEXT NOT NULL CHECK (source IN ('openrouter_ai', 'gemini_ai', 'local_ai')),
+                    source TEXT NOT NULL CHECK (source IN ('openrouter_ai', 'gemini_ai', 'freellmapi_ai', 'local_ai')),
                     model_name TEXT NOT NULL,
                     stem_hash TEXT NOT NULL,
                     question_text TEXT NOT NULL,
@@ -432,14 +458,14 @@ class Database:
         self._migrate_studio_artifact_types()
 
     def _migrate_question_cache_source_check(self) -> None:
-        """Non-destructively widen question_cache.source CHECK to allow 'openrouter_ai'."""
+        """Non-destructively widen question_cache.source CHECK to allow 'openrouter_ai' and 'freellmapi_ai'."""
         with self._write_lock:
             conn = self._open_connection()
             try:
                 row = conn.execute(
                     "SELECT sql FROM sqlite_master WHERE type='table' AND name='question_cache'"
                 ).fetchone()
-                if not row or not row["sql"] or "'openrouter_ai'" in row["sql"]:
+                if not row or not row["sql"] or "'freellmapi_ai'" in row["sql"]:
                     return
                 before = conn.execute("SELECT COUNT(*) FROM question_cache").fetchone()[0]
                 conn.execute("BEGIN IMMEDIATE;")
@@ -451,7 +477,7 @@ class Database:
                             content_hash TEXT NOT NULL,
                             difficulty TEXT NOT NULL CHECK (difficulty IN ('easy', 'medium', 'hard')),
                             topic_focus_norm TEXT NOT NULL DEFAULT '',
-                            source TEXT NOT NULL CHECK (source IN ('openrouter_ai', 'gemini_ai', 'local_ai')),
+                            source TEXT NOT NULL CHECK (source IN ('openrouter_ai', 'gemini_ai', 'freellmapi_ai', 'local_ai')),
                             model_name TEXT NOT NULL,
                             stem_hash TEXT NOT NULL,
                             question_text TEXT NOT NULL,
@@ -559,14 +585,14 @@ class Database:
                 conn.close()
 
     def _migrate_quizzes_source_check(self) -> None:
-        """Non-destructively widen quizzes.source CHECK to allow 'openrouter_ai' and 'local_ai'."""
+        """Non-destructively widen quizzes.source CHECK to allow 'openrouter_ai', 'freellmapi_ai', and 'local_ai'."""
         with self._write_lock:
             conn = self._open_connection()
             try:
                 row = conn.execute(
                     "SELECT sql FROM sqlite_master WHERE type='table' AND name='quizzes'"
                 ).fetchone()
-                if not row or not row["sql"] or "'openrouter_ai'" in row["sql"]:
+                if not row or not row["sql"] or "'freellmapi_ai'" in row["sql"]:
                     return
 
                 before_quizzes = conn.execute("SELECT COUNT(*) FROM quizzes").fetchone()[0]
@@ -587,7 +613,7 @@ class Database:
                             difficulty TEXT NOT NULL CHECK (difficulty IN ('easy', 'medium', 'hard')),
                             question_count INTEGER NOT NULL,
                             time_limit_minutes INTEGER NOT NULL,
-                            source TEXT NOT NULL CHECK (source IN ('openrouter_ai', 'gemini_ai', 'local_ai', 'sample_preview')),
+                            source TEXT NOT NULL CHECK (source IN ('openrouter_ai', 'gemini_ai', 'freellmapi_ai', 'local_ai', 'sample_preview')),
                             model_name TEXT,
                             created_at TEXT NOT NULL,
                             FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE,
@@ -1311,7 +1337,7 @@ class Database:
         questions: List[Dict[str, Any]],
     ) -> int:
         """Persist validated MCQs into the shared question pool (deduplicated)."""
-        if not questions or source not in ("openrouter_ai", "gemini_ai", "local_ai"):
+        if not questions or source not in ("openrouter_ai", "gemini_ai", "freellmapi_ai", "local_ai"):
             return 0
         import hashlib
         import re
@@ -1671,6 +1697,39 @@ class Database:
 
         return self._run_write(_insert)
 
+    def get_studio_artifact_by_id(
+        self, user_id: int, artifact_id: int
+    ) -> Optional[Dict[str, Any]]:
+        """Load a single user-isolated studio artifact by ID (for Continue Learning resume)."""
+        with self.connect(write=False) as conn:
+            row = conn.execute(
+                """
+                SELECT id, notebook_id, user_id, artifact_type, title,
+                       doc_ids_hash, content_json, source_provider, model_name, created_at
+                FROM studio_artifacts
+                WHERE id = ? AND user_id = ?
+                """,
+                (int(artifact_id), int(user_id)),
+            ).fetchone()
+        if not row:
+            return None
+        try:
+            content = json.loads(row["content_json"])
+        except Exception:
+            content = []
+        return {
+            "id": int(row["id"]),
+            "notebook_id": row["notebook_id"],
+            "user_id": int(row["user_id"]),
+            "artifact_type": row["artifact_type"],
+            "title": row["title"],
+            "doc_ids_hash": row["doc_ids_hash"],
+            "content": content,
+            "source_provider": row["source_provider"],
+            "model_name": row["model_name"],
+            "created_at": row["created_at"],
+        }
+
     def update_studio_artifact_content(
         self, user_id: int, artifact_id: int, content: Any
     ) -> bool:
@@ -1683,6 +1742,62 @@ class Database:
             return cur.rowcount > 0
 
         return self._run_write(_upd)
+
+    def rename_studio_artifact(
+        self, user_id: int, artifact_id: int, new_title: str
+    ) -> bool:
+        """Rename a saved Learning Studio item (e.g., presentation) safely."""
+        clean_title = (new_title or "").strip()[:120]
+        if not clean_title:
+            return False
+
+        def _ren(conn: sqlite3.Connection) -> bool:
+            cur = conn.execute(
+                "UPDATE studio_artifacts SET title = ? WHERE id = ? AND user_id = ?",
+                (clean_title, int(artifact_id), user_id),
+            )
+            return cur.rowcount > 0
+
+        return self._run_write(_ren)
+
+    def delete_studio_artifact(self, user_id: int, artifact_id: int) -> bool:
+        """Delete a saved Learning Studio item owned by this user."""
+        def _del(conn: sqlite3.Connection) -> bool:
+            cur = conn.execute(
+                "DELETE FROM studio_artifacts WHERE id = ? AND user_id = ?",
+                (int(artifact_id), user_id),
+            )
+            return cur.rowcount > 0
+
+        return self._run_write(_del)
+
+    def get_user_presentations(
+        self, user_id: int, limit: int = 25
+    ) -> List[Dict[str, Any]]:
+        """List saved presentations for a student, separate from active workspace sources."""
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT id, artifact_type, title, content_json, source_provider, model_name, created_at
+                FROM studio_artifacts
+                WHERE user_id = ? AND artifact_type = 'presentation'
+                ORDER BY id DESC
+                LIMIT ?
+                """,
+                (user_id, int(limit)),
+            ).fetchall()
+            return [
+                {
+                    "id": int(r["id"]),
+                    "artifact_type": r["artifact_type"],
+                    "title": r["title"],
+                    "content": json.loads(r["content_json"]),
+                    "source_provider": r["source_provider"],
+                    "model_name": r["model_name"],
+                    "created_at": r["created_at"],
+                }
+                for r in rows
+            ]
 
     def get_user_studio_artifacts(
         self, user_id: int, limit: int = 12
@@ -1916,3 +2031,139 @@ class Database:
                 }
             )
         return results
+
+    def upsert_learning_activity(
+        self,
+        user_id: int,
+        activity_type: str,
+        resource_key: str,
+        title: str,
+        status: str = "in_progress",
+        progress_pct: float = 0.0,
+        progress_label: str = "",
+        state: Optional[Dict[str, Any]] = None,
+        document_id: Optional[int] = None,
+        allow_reopen: bool = False,
+    ) -> int:
+        """Idempotently save/update a student's resumable learning activity."""
+        now = _utc_now()
+        pct = max(0.0, min(100.0, float(progress_pct)))
+        state_json = json.dumps(state, ensure_ascii=False) if state is not None else None
+        completed_at = now if status == "completed" else None
+
+        def _op(conn: sqlite3.Connection) -> int:
+            existing = conn.execute(
+                """
+                SELECT id, status FROM learning_activities
+                WHERE user_id = ? AND activity_type = ? AND resource_key = ?
+                """,
+                (user_id, activity_type, resource_key),
+            ).fetchone()
+            if existing:
+                # Never overwrite a completed activity with in_progress unless explicitly reopened
+                if existing["status"] == "completed" and status != "completed" and not allow_reopen:
+                    return int(existing["id"])
+                conn.execute(
+                    """
+                    UPDATE learning_activities
+                    SET title = ?, document_id = ?, status = ?, progress_pct = ?,
+                        progress_label = ?, state_json = ?, last_accessed_at = ?,
+                        completed_at = COALESCE(?, completed_at)
+                    WHERE id = ? AND user_id = ?
+                    """,
+                    (
+                        title,
+                        document_id,
+                        status,
+                        pct,
+                        progress_label,
+                        state_json,
+                        now,
+                        completed_at,
+                        existing["id"],
+                        user_id,
+                    ),
+                )
+                return int(existing["id"])
+            cur = conn.execute(
+                """
+                INSERT INTO learning_activities (
+                    user_id, activity_type, resource_key, title, document_id,
+                    status, progress_pct, progress_label, state_json,
+                    created_at, last_accessed_at, completed_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    user_id,
+                    activity_type,
+                    resource_key,
+                    title,
+                    document_id,
+                    status,
+                    pct,
+                    progress_label,
+                    state_json,
+                    now,
+                    now,
+                    completed_at,
+                ),
+            )
+            return int(cur.lastrowid)
+
+        return self._run_write(_op)
+
+    def get_resumable_activities(self, user_id: int, limit: int = 6) -> List[Dict[str, Any]]:
+        """Return unfinished ('in_progress') activities for a user, newest first."""
+        with self.connect(write=False) as conn:
+            rows = conn.execute(
+                """
+                SELECT la.*, d.filename AS document_filename
+                FROM learning_activities la
+                LEFT JOIN documents d ON d.id = la.document_id AND d.user_id = la.user_id
+                WHERE la.user_id = ? AND la.status = 'in_progress'
+                ORDER BY la.last_accessed_at DESC, la.id DESC
+                LIMIT ?
+                """,
+                (user_id, max(1, int(limit))),
+            ).fetchall()
+        out: List[Dict[str, Any]] = []
+        for r in rows:
+            item = dict(r)
+            if item.get("state_json"):
+                try:
+                    item["state"] = json.loads(item["state_json"])
+                except Exception:
+                    item["state"] = {}
+            else:
+                item["state"] = {}
+            out.append(item)
+        return out
+
+    def get_learning_activities(
+        self,
+        user_id: int,
+        status: Optional[str] = None,
+        activity_type: Optional[str] = None,
+        limit: int = 50,
+    ) -> List[Dict[str, Any]]:
+        """Return bounded, user-isolated learning history records."""
+        clauses = ["la.user_id = ?"]
+        params: List[Any] = [user_id]
+        if status and status != "all":
+            clauses.append("la.status = ?")
+            params.append(status)
+        if activity_type and activity_type != "all":
+            clauses.append("la.activity_type = ?")
+            params.append(activity_type)
+        params.append(max(1, int(limit)))
+        sql = f"""
+            SELECT la.*, d.filename AS document_filename
+            FROM learning_activities la
+            LEFT JOIN documents d ON d.id = la.document_id AND d.user_id = la.user_id
+            WHERE {' AND '.join(clauses)}
+            ORDER BY la.last_accessed_at DESC, la.id DESC
+            LIMIT ?
+        """
+        with self.connect(write=False) as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
+        return [dict(r) for r in rows]

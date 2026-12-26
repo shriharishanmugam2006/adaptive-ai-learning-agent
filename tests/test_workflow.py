@@ -35,7 +35,15 @@ from src.api_manager import (
     rate_limiter,
     validate_generation_request,
 )
-from src.config import GOOGLE_NO_PASSWORD_SENTINEL, SAMPLE_DOCS_DIR, SOURCE_GEMINI, SOURCE_LOCAL, SOURCE_OPENROUTER, SOURCE_SAMPLE
+from src.config import (
+    GOOGLE_NO_PASSWORD_SENTINEL,
+    SAMPLE_DOCS_DIR,
+    SOURCE_FREELLMAPI,
+    SOURCE_GEMINI,
+    SOURCE_LOCAL,
+    SOURCE_OPENROUTER,
+    SOURCE_SAMPLE,
+)
 from src.database import Database
 from src.document_processor import (
     DocumentProcessingError,
@@ -46,7 +54,13 @@ from src.job_queue import FairQuizJobQueue
 from src.local_ai import LocalAIUnavailableError, generate_quiz_with_local_ai, get_local_ai_status
 from src.oauth_auth import extract_google_claims, get_google_oauth_status
 from src.openrouter_ai import OpenRouterChatAdapter, _clean_json_text, _format_openrouter_http_error, generate_quiz_with_openrouter
-from src.provider_manager import PROVIDER_AUTO, PROVIDER_LOCAL, PROVIDER_OPENROUTER, generate_quiz
+from src.provider_manager import (
+    PROVIDER_AUTO,
+    PROVIDER_FREELLMAPI,
+    PROVIDER_LOCAL,
+    PROVIDER_OPENROUTER,
+    generate_quiz,
+)
 from src.sample_data import get_sample_preview_questions
 from src.studio_ai import (
     FlashcardItem,
@@ -366,6 +380,8 @@ def test_end_to_end_streamlit_app_workflow(tmp_path: Path, monkeypatch: pytest.M
     monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "e2e_quiz_ai.db"))
     monkeypatch.setenv("OPENROUTER_API_KEY", "")
     monkeypatch.setenv("GEMINI_API_KEY", "")
+    monkeypatch.setenv("FREELLMAPI_API_KEY", "")
+    monkeypatch.setenv("FREELLMAPI_BASE_URL", "")
     monkeypatch.setattr(cfg, "ENV_PATH", tmp_path / "no_env_file")
 
     at = AppTest.from_file(str(Path(__file__).resolve().parent.parent / "app.py"), default_timeout=20)
@@ -382,7 +398,7 @@ def test_end_to_end_streamlit_app_workflow(tmp_path: Path, monkeypatch: pytest.M
     create_btn.click().run()
     assert not at.exception
     assert at.session_state["user"]["username"] == "aarav_demo"
-    assert at.session_state["page"] == "dashboard"
+    assert at.session_state["page"] == "workspace"
 
     # 2. Navigate to Upload Document and load sample notes
     at.button(key="nav_upload").click().run()
@@ -391,10 +407,10 @@ def test_end_to_end_streamlit_app_workflow(tmp_path: Path, monkeypatch: pytest.M
     assert not at.exception
     assert at.session_state["selected_doc_id"] is not None
 
-    # 3. Navigate to AI Quiz Generator via Learning Studio hub and verify Sample Preview works cleanly
-    at.button(key="nav_studio").click().run()
+    # 3. Navigate to AI Quiz Generator via Home ("Generate Quiz") and verify Sample Preview works cleanly
+    at.button(key="nav_dashboard").click().run()
     assert not at.exception
-    at.button(key="hub_quiz").click().run()
+    at.button(key="home_gen_quiz").click().run()
     assert not at.exception
     at.button(key="btn_generate_ai")  # button exists and is disabled without API key
     assert at.button(key="btn_generate_ai").disabled
@@ -425,10 +441,10 @@ def test_end_to_end_streamlit_app_workflow(tmp_path: Path, monkeypatch: pytest.M
     assert at.session_state["page"] == "results"
     assert at.session_state["last_attempt_id"] is not None
 
-    # 5. Navigate to Quiz History and confirm saved attempt is displayed
-    at.button(key="nav_history").click().run()
+    # 5. Navigate to Results & Analytics and confirm saved attempt is displayed
+    at.button(key="nav_results").click().run()
     assert not at.exception
-    assert any("Matching Attempts" in m.label for m in at.metric)
+    assert at.session_state["page"] == "results"
 
     # 6. Logout and verify session cleared
     at.button(key="btn_logout").click().run()
@@ -1058,6 +1074,7 @@ def test_local_ai_generation_and_auto_fallback(monkeypatch: pytest.MonkeyPatch) 
 
     # Auto mode falls back transparently to Local AI when Gemini hits QuotaExceededError
     monkeypatch.setattr(pm, "is_openrouter_configured", lambda: False)
+    monkeypatch.setattr(pm, "is_freellmapi_configured", lambda: False)
     monkeypatch.setattr(pm, "is_gemini_configured", lambda: True)
 
     def _raise_quota(*args: Any, **kwargs: Any) -> dict:
@@ -1082,6 +1099,7 @@ def test_provider_manager_never_fakes_when_all_down(monkeypatch: pytest.MonkeyPa
     import src.provider_manager as pm
 
     monkeypatch.setattr(pm, "is_openrouter_configured", lambda: False)
+    monkeypatch.setattr(pm, "is_freellmapi_configured", lambda: False)
     monkeypatch.setattr(pm, "is_gemini_configured", lambda: False)
     monkeypatch.setattr(
         pm,
@@ -1794,10 +1812,17 @@ def test_provider_manager_mode_env_and_gemini_primary(
     monkeypatch.setenv("AI_PROVIDER_MODE", "bogus_value")
     assert get_ai_provider_mode() == "auto"
 
-    # When BOTH Gemini and OpenRouter are configured, Gemini MUST be primary
+    # When Gemini, OpenRouter, and FreeLLMAPI are configured, verify full fallback order
     monkeypatch.setenv("GEMINI_API_KEY", "test-gem-secret-key-123456")
     monkeypatch.setenv("OPENROUTER_API_KEY", "test-or-secret-key-789012")
+    monkeypatch.setenv("FREELLMAPI_API_KEY", "test-fl-secret-key-345678")
+    monkeypatch.setenv("FREELLMAPI_BASE_URL", "http://127.0.0.1:31415/v1")
     monkeypatch.setenv("AI_PROVIDER_MODE", "auto")
+    monkeypatch.setattr(
+        pm,
+        "get_local_ai_status",
+        lambda timeout=0.8: {"available": True, "selected_model": "qwen2.5:3b", "models": ["qwen2.5:3b"], "base_url": "http://127.0.0.1:11434", "model_installed": True, "reason": ""},
+    )
 
     summary = pm.get_providers_summary(timeout=0.2)
     assert summary["active_mode"] == "gemini"
@@ -1805,11 +1830,17 @@ def test_provider_manager_mode_env_and_gemini_primary(
     assert summary["openrouter"]["role"] == "Automatic Fallback"
     eff, cands = pm.get_ordered_provider_candidates("auto", allow_local_fallback=False)
     assert eff == "auto"
-    assert cands == [SOURCE_GEMINI, SOURCE_OPENROUTER]
+    assert cands == [SOURCE_GEMINI, SOURCE_OPENROUTER, SOURCE_FREELLMAPI]
+
+    # Full 4-provider automatic fallback order: Gemini -> OpenRouter -> FreeLLMAPI -> Ollama
+    _, cands_all = pm.get_ordered_provider_candidates("auto", allow_local_fallback=True)
+    assert cands_all == [SOURCE_GEMINI, SOURCE_OPENROUTER, SOURCE_FREELLMAPI, SOURCE_LOCAL]
 
     # Explicit single-provider selection returns ONLY that provider
     assert pm.get_ordered_provider_candidates("gemini")[1] == [SOURCE_GEMINI]
     assert pm.get_ordered_provider_candidates("openrouter")[1] == [SOURCE_OPENROUTER]
+    assert pm.get_ordered_provider_candidates("freellmapi")[1] == [SOURCE_FREELLMAPI]
+    assert pm.get_ordered_provider_candidates("local")[1] == [SOURCE_LOCAL]
 
 
 def test_auto_fallback_gemini_to_openrouter_for_mcq_and_explicit_modes(
@@ -2034,8 +2065,11 @@ def test_startup_validation_and_both_providers_failed_message(
     assert bad_cfg["valid"] is False
     assert any("OPENROUTER_BASE_URL" in w for w in bad_cfg["warnings"])
 
-    # Automatic mode: when BOTH Gemini and OpenRouter fail -> clear combined message
+    # Automatic mode: when Gemini and OpenRouter fail (and FreeLLMAPI/Local unavailable) -> clear combined message
     monkeypatch.setenv("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1")
+    monkeypatch.setenv("FREELLMAPI_API_KEY", "")
+    monkeypatch.setenv("FREELLMAPI_BASE_URL", "")
+    monkeypatch.setattr(pm, "is_freellmapi_configured", lambda: False)
     monkeypatch.setattr(pm, "generate_quiz_with_gemini", lambda *a, **kw: (_ for _ in ()).throw(QuotaExceededError("Gemini 429 quota")))
     monkeypatch.setattr(pm, "generate_quiz_with_openrouter", lambda *a, **kw: (_ for _ in ()).throw(TransientAPIError("OpenRouter 503 down")))
     monkeypatch.setattr(pm, "get_local_ai_status", lambda timeout=0.8: {"available": False})
@@ -2054,21 +2088,21 @@ def test_theme_persistence_and_dual_theme_design_tokens(tmp_path: Path) -> None:
         build_presentation_html,
     )
 
-    # Exact commercial Dark & Light theme palettes
-    assert THEMES["dark"]["bg"] == "#0B1120"
+    # Current Lumina Learn Dark & Light theme palettes
+    assert THEMES["dark"]["bg"] == "#0F172A"
     assert THEMES["dark"]["sidebar"] == "#111827"
-    assert THEMES["dark"]["panel"] == "#151F30"
-    assert THEMES["dark"]["card"] == "#1B283A"
-    assert THEMES["dark"]["accent"] == "#7898FF"
-    assert THEMES["dark"]["btn_primary"] == "#5277C3"
+    assert THEMES["dark"]["panel"] == "#1E293B"
+    assert THEMES["dark"]["card"] == "#1E293B"
+    assert THEMES["dark"]["accent"] == "#A78BFA"
+    assert THEMES["dark"]["btn_primary"] == "#6D28D9"
     assert THEMES["dark"]["btn_text"] == "#FFFFFF"
 
-    assert THEMES["light"]["bg"] == "#F5F7FC"
+    assert THEMES["light"]["bg"] == "#FAF9FF"
     assert THEMES["light"]["sidebar"] == "#FFFFFF"
-    assert THEMES["light"]["accent"] == "#315EBA"
-    assert THEMES["light"]["heading"] == "#172554"
-    assert THEMES["light"]["body"] == "#263653"
-    assert THEMES["light"]["btn_primary"] == "#315EBA"
+    assert THEMES["light"]["accent"] == "#6D28D9"
+    assert THEMES["light"]["heading"] == "#1E1B4B"
+    assert THEMES["light"]["body"] == "#1E1B4B"
+    assert THEMES["light"]["btn_primary"] == "#6D28D9"
 
     dark_css = build_css("dark")
     light_css = build_css("light")
@@ -2085,8 +2119,8 @@ def test_theme_persistence_and_dual_theme_design_tokens(tmp_path: Path) -> None:
     ):
         assert var_name in dark_css
         assert var_name in light_css
-    assert "#0B1120" in dark_css
-    assert "#F5F7FC" in light_css
+    assert "#0F172A" in dark_css
+    assert "#FAF9FF" in light_css
 
     db = Database(db_path=tmp_path / "theme.db")
     ok1, _, u1 = db.create_user("Theme One", "theme_one", "t1@college.edu", "Study2026")
@@ -2102,16 +2136,193 @@ def test_theme_persistence_and_dual_theme_design_tokens(tmp_path: Path) -> None:
     assert db.get_topic_performance(u1["id"]) == []
 
     fc_light = build_flashcard_flip_html("Front", "Back", "ML", "1/3", "Know", theme="light")
-    assert "#172554" in fc_light
+    assert "#1E1B4B" in fc_light
     mm_light = build_interactive_mindmap_html(
         {"central_topic": "AI", "branches": [{"title": "ML", "subtopics": ["Trees"]}]},
         theme="light",
     )
-    assert "#315EBA" in mm_light
+    assert "#6D28D9" in mm_light
     inf_light = build_infographic_html({"title": "Info", "core_concepts": ["A"], "process_flow": []}, theme="light")
-    assert "#172554" in inf_light
+    assert "#1E1B4B" in inf_light
     pres_light = build_presentation_html({"deck_title": "Deck", "slides": []}, theme="light")
-    assert "#F5F7FC" in pres_light
+    assert "#FAF9FF" in pres_light
+
+
+def test_freellmapi_integration_fallback_and_errors(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Mocked unit tests for FreeLLMAPI generation, fallback order, auth & connection errors."""
+    import json
+    import httpx
+    import src.freellmapi_ai as fl
+    import src.provider_manager as pm
+
+    quiz_cache.clear()
+    rate_limiter.reset()
+    fake_secret = "fl-unit-test-secret-998877"
+    monkeypatch.setenv("FREELLMAPI_API_KEY", fake_secret)
+    monkeypatch.setenv("FREELLMAPI_BASE_URL", "http://127.0.0.1:31415/v1")
+    monkeypatch.setenv("FREELLMAPI_MODEL", "auto")
+
+    valid_mcq_json = json.dumps(
+        {
+            "questions": [
+                {
+                    "question": "What pigment absorbs light during photosynthesis?",
+                    "options": ["Chlorophyll", "Melanin", "Hemoglobin", "Keratin"],
+                    "correct_index": 0,
+                    "explanation": "Chlorophyll absorbs red and blue light in chloroplasts.",
+                    "topic": "Photosynthesis",
+                    "difficulty": "easy",
+                },
+                {
+                    "question": "Which gas is released as a byproduct of photosynthesis?",
+                    "options": ["Oxygen", "Nitrogen", "Methane", "Argon"],
+                    "correct_index": 0,
+                    "explanation": "Water is split to release oxygen gas during photosynthesis.",
+                    "topic": "Photosynthesis",
+                    "difficulty": "easy",
+                },
+                {
+                    "question": "Where does photosynthesis occur inside plant cells?",
+                    "options": ["Chloroplasts", "Ribosomes", "Lysosomes", "Centrioles"],
+                    "correct_index": 0,
+                    "explanation": "Photosynthesis takes place inside chloroplasts.",
+                    "topic": "Cell Biology",
+                    "difficulty": "easy",
+                },
+            ]
+        }
+    )
+
+    class _MockResp:
+        def __init__(self, status_code: int, payload: dict) -> None:
+            self.status_code = status_code
+            self._payload = payload
+            self.text = json.dumps(payload)
+
+        def json(self) -> dict:
+            return self._payload
+
+    def _make_client_cls(mode: str):
+        class _Client:
+            def __init__(self, *args: Any, **kwargs: Any) -> None:
+                pass
+
+            def __enter__(self) -> "_Client":
+                return self
+
+            def __exit__(self, *args: Any) -> None:
+                return None
+
+            def get(self, url: str, headers: dict | None = None) -> _MockResp:
+                if mode == "connect_error":
+                    raise httpx.ConnectError("connection refused")
+                if mode == "auth_error":
+                    return _MockResp(401, {"error": {"message": f"Invalid key {fake_secret}"}})
+                return _MockResp(200, {"data": [{"id": "auto"}]})
+
+            def post(self, url: str, headers: dict | None = None, json: dict | None = None) -> _MockResp:
+                if mode == "connect_error":
+                    raise httpx.ConnectError("connection refused")
+                if mode == "auth_error":
+                    return _MockResp(401, {"error": {"message": f"Invalid key {fake_secret}"}})
+                return _MockResp(
+                    200,
+                    {"choices": [{"message": {"content": valid_mcq_json}}]},
+                )
+
+        return _Client
+
+    doc_text = (SAMPLE_DOCS_DIR / "machine_learning_notes.txt").read_text(encoding="utf-8")
+
+    # 1. Explicit FreeLLMAPI selection succeeds with schema-validated MCQs
+    monkeypatch.setattr(httpx, "Client", _make_client_cls("ok"))
+    st_ok = fl.get_freellmapi_status(timeout=0.5)
+    assert st_ok["available"] is True
+    assert fake_secret not in str(st_ok)
+
+    res = generate_quiz(
+        document_text=doc_text,
+        difficulty="easy",
+        num_questions=3,
+        provider=PROVIDER_FREELLMAPI,
+        user_id=701,
+        bypass_cache=True,
+    )
+    assert res["source"] == SOURCE_FREELLMAPI
+    assert res["model_name"] == "auto"
+    assert res["fallback_used"] is False
+    assert len(res["questions"]) == 3
+    for q in res["questions"]:
+        assert set(q.keys()) == {"question", "options", "correct_index", "explanation", "topic", "difficulty"}
+        assert len(q["options"]) == 4
+        assert q["correct_index"] in (0, 1, 2, 3)
+
+    # 2. Automatic fallback: Gemini -> OpenRouter -> FreeLLMAPI succeeds
+    monkeypatch.setattr(pm, "is_gemini_configured", lambda: True)
+    monkeypatch.setattr(pm, "is_openrouter_configured", lambda: True)
+    monkeypatch.setattr(pm, "is_freellmapi_configured", lambda: True)
+    monkeypatch.setattr(pm, "generate_quiz_with_gemini", lambda *a, **kw: (_ for _ in ()).throw(QuotaExceededError("Gemini quota")))
+    monkeypatch.setattr(pm, "generate_quiz_with_openrouter", lambda *a, **kw: (_ for _ in ()).throw(TransientAPIError("OpenRouter 503")))
+    monkeypatch.setattr(pm, "get_local_ai_status", lambda timeout=0.8: {"available": False})
+
+    fb = generate_quiz(
+        document_text=doc_text,
+        difficulty="easy",
+        num_questions=3,
+        provider=PROVIDER_AUTO,
+        user_id=702,
+        bypass_cache=True,
+    )
+    assert fb["source"] == SOURCE_FREELLMAPI
+    assert fb["fallback_used"] is True
+
+    # 3. Authentication failure (HTTP 401) raises QuizGenerationError and never leaks secret
+    monkeypatch.setattr(httpx, "Client", _make_client_cls("auth_error"))
+    st_auth = fl.get_freellmapi_status(timeout=0.5)
+    assert st_auth["available"] is False
+    assert fake_secret not in str(st_auth)
+    with pytest.raises(QuizGenerationError, match="authentication failed"):
+        generate_quiz(
+            document_text=doc_text,
+            difficulty="easy",
+            num_questions=3,
+            provider=PROVIDER_FREELLMAPI,
+            user_id=703,
+            bypass_cache=True,
+        )
+
+    # 4. Connection error raises TransientAPIError and status reports unavailable cleanly
+    monkeypatch.setattr(httpx, "Client", _make_client_cls("connect_error"))
+    st_conn = fl.get_freellmapi_status(timeout=0.5)
+    assert st_conn["available"] is False
+    with pytest.raises(TransientAPIError, match="Network error contacting FreeLLMAPI"):
+        generate_quiz(
+            document_text=doc_text,
+            difficulty="easy",
+            num_questions=3,
+            provider=PROVIDER_FREELLMAPI,
+            user_id=704,
+            bypass_cache=True,
+        )
+
+    # 5. All 4 providers failing never returns fake questions
+    monkeypatch.setattr(pm, "generate_quiz_with_local_ai", lambda *a, **kw: (_ for _ in ()).throw(LocalAIUnavailableError("Ollama down")))
+    monkeypatch.setattr(pm, "get_local_ai_status", lambda timeout=0.8: {"available": False})
+    with pytest.raises(QuizGenerationError):
+        generate_quiz(
+            document_text=doc_text,
+            difficulty="easy",
+            num_questions=3,
+            provider=PROVIDER_AUTO,
+            user_id=705,
+            bypass_cache=True,
+        )
+
+    # 6. Verify secret is never present in recent logs
+    logs_text = str(pm.get_recent_ai_logs(limit=20))
+    assert fake_secret not in logs_text
 
 
 

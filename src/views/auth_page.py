@@ -52,7 +52,7 @@ def render_auth_page(db: Database) -> None:
             tab_login, tab_register = st.tabs(["Login", "Register"])
 
             with tab_login:
-                with st.form("login_form", clear_on_submit=False):
+                with st.form("login_form", clear_on_submit=False, border=False, enter_to_submit=False):
                     identifier = st.text_input(
                         "Username or Email",
                         placeholder="Enter username or email",
@@ -78,9 +78,14 @@ def render_auth_page(db: Database) -> None:
                             st.session_state["user"] = user
                             st.session_state["auth_provider"] = "local"
                             st.session_state["ui_theme"] = user.get("theme_preference", "dark")
-                            st.session_state["page"] = "dashboard"
+                            st.session_state["page"] = "workspace"
+                            st.session_state["selected_source_ids"] = []
+                            st.session_state.pop("selected_doc_id", None)
+                            st.session_state.pop("active_studio_artifact", None)
                             st.session_state.pop("active_quiz", None)
                             st.session_state.pop("last_attempt_id", None)
+                            for _k in [k for k in st.session_state.keys() if str(k).startswith("ws_src_chk_")]:
+                                st.session_state.pop(_k, None)
                             st.rerun()
                         else:
                             st.error(auth_msg)
@@ -123,7 +128,7 @@ def render_auth_page(db: Database) -> None:
                 )
 
             with tab_register:
-                with st.form("register_form", clear_on_submit=False):
+                with st.form("register_form", clear_on_submit=False, border=False, enter_to_submit=False):
                     full_name = st.text_input(
                         "Full Name",
                         placeholder="Enter full name",
@@ -167,7 +172,12 @@ def render_auth_page(db: Database) -> None:
                             st.session_state["user"] = user
                             st.session_state["auth_provider"] = "local"
                             st.session_state["ui_theme"] = user.get("theme_preference", "dark")
-                            st.session_state["page"] = "dashboard"
+                            st.session_state["page"] = "workspace"
+                            st.session_state["selected_source_ids"] = []
+                            st.session_state.pop("selected_doc_id", None)
+                            st.session_state.pop("active_studio_artifact", None)
+                            for _k in [k for k in st.session_state.keys() if str(k).startswith("ws_src_chk_")]:
+                                st.session_state.pop(_k, None)
                             st.rerun()
                         else:
                             st.error(create_msg)

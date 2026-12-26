@@ -116,21 +116,33 @@ def render_results_page(db: Database, user: dict) -> None:
     pct = float(attempt["percentage"])
     grade = _grade_label(pct)
     auto_note = " · Auto-submitted when timer expired" if attempt["auto_submitted"] else ""
+    ring_deg = max(0, min(360, int(round(pct * 3.6))))
+    ring_color = "#10B981" if pct >= 70 else ("#F59E0B" if pct >= 50 else "#EF4444")
 
     st.markdown(
         f"""
-        <div class="score-hero">
-            <div style="margin-bottom:0.4rem;">
-                {difficulty_badge_html(attempt['quiz_difficulty'])}
-                {source_badge_html(attempt['quiz_source'])}
+        <div class="score-hero" style="display:flex; flex-wrap:wrap; align-items:center; justify-content:center; gap:1.6rem;">
+            <div style="width:118px; height:118px; border-radius:999px;
+                        background:conic-gradient({ring_color} {ring_deg}deg, var(--border-color) {ring_deg}deg);
+                        display:flex; align-items:center; justify-content:center; flex-shrink:0;">
+                <div style="width:94px; height:94px; border-radius:999px; background:var(--bg-card);
+                            display:flex; flex-direction:column; align-items:center; justify-content:center;">
+                    <span style="font-size:1.35rem; font-weight:800; color:var(--heading); line-height:1;">{pct:.0f}%</span>
+                    <span style="font-size:0.65rem; font-weight:600; color:var(--text-muted); margin-top:2px;">SCORE</span>
+                </div>
             </div>
-            <div style="font-size:1.1rem; color:var(--heading); font-weight:600;">
-                {html.escape(attempt['quiz_title'])}
-            </div>
-            <div class="score-hero-pct">{pct:.1f}%</div>
-            <div class="score-hero-grade">{html.escape(grade)}</div>
-            <div style="font-size:0.83rem; color:var(--muted); margin-top:0.55rem;">
-                Completed on {html.escape(attempt['completed_at'])} UTC{auto_note} · Evaluated locally (0 AI API calls)
+            <div style="text-align:left;">
+                <div style="margin-bottom:0.35rem;">
+                    {difficulty_badge_html(attempt['quiz_difficulty'])}
+                    {source_badge_html(attempt['quiz_source'])}
+                </div>
+                <div style="font-size:1.25rem; color:var(--heading); font-weight:700;">
+                    {html.escape(attempt['quiz_title'])}
+                </div>
+                <div class="score-hero-grade">{html.escape(grade)}</div>
+                <div style="font-size:0.82rem; color:var(--text-muted); margin-top:0.45rem;">
+                    Completed on {html.escape(attempt['completed_at'])} UTC{auto_note} · Evaluated locally (0 AI API calls)
+                </div>
             </div>
         </div>
         """,
@@ -239,6 +251,58 @@ def render_results_page(db: Database, user: dict) -> None:
         )
 
     st.divider()
+    # Personalized study recommendations based on actual missed/unanswered topics
+    missed_topics: list[str] = []
+    for it in attempt["items"]:
+        if not it["is_correct"]:
+            tname = str(it.get("topic") or "General").strip()
+            if tname and tname not in missed_topics:
+                missed_topics.append(tname)
+    st.markdown("#### Study Recommendations")
+    if missed_topics:
+        recs_html = "".join(
+            f"<li style='margin:0.25rem 0;'>Review <strong>{html.escape(tp)}</strong> concepts from your study material and retry similar questions.</li>"
+            for tp in missed_topics[:5]
+        )
+        st.markdown(
+            f'<div class="info-card" style="border-left:3px solid var(--accent-color);"><ul style="margin:0; padding-left:1.2rem; font-size:0.88rem; color:var(--text-primary);">{recs_html}</ul></div>',
+            unsafe_allow_html=True,
+        )
+    else:
+        st.markdown(
+            '<div class="info-card" style="border-left:3px solid var(--success); font-size:0.88rem; color:var(--text-primary);">'
+            "Great work — you answered every question correctly on this attempt. Try a higher difficulty level next!</div>",
+            unsafe_allow_html=True,
+        )
+
+    # Adaptive Learning & Spaced Repetition based on persisted per-topic history
+    from src.adaptive_learning import build_adaptive_recommendations
+
+    topic_perf = db.get_topic_performance(user["id"]) if hasattr(db, "get_topic_performance") else []
+    adaptive_recs = build_adaptive_recommendations(topic_perf)
+    if adaptive_recs:
+        with st.expander(f"Adaptive Learning & Spaced Review ({len(adaptive_recs)} topics)", expanded=False):
+            st.caption("Difficulty and review intervals adapt gently to your quiz accuracy. Practice is always optional.")
+            for rec_i, rec in enumerate(adaptive_recs[:6]):
+                ac1, ac2 = st.columns([3.0, 1.2], vertical_alignment="center")
+                with ac1:
+                    st.markdown(
+                        f"**{html.escape(rec['topic'])}** · `{rec['mastery']}` ({rec['accuracy']:.0f}%) "
+                        f"· Next review: **{rec['next_review']}** · Suggested: `{rec['recommended_difficulty'].title()}`\n\n"
+                        f"<span style='font-size:0.78rem; color:var(--text-secondary);'>{html.escape(rec['tip'])}</span>",
+                        unsafe_allow_html=True,
+                    )
+                with ac2:
+                    if st.button(
+                        "Practice Topic",
+                        key=f"adapt_prac_{rec_i}",
+                        use_container_width=True,
+                    ):
+                        st.session_state["gen_topic_focus"] = rec["topic"]
+                        st.session_state["gen_difficulty"] = rec["recommended_difficulty"]
+                        st.session_state["page"] = "generate"
+                        st.rerun()
+
     st.markdown("#### Detailed Question Review")
     review_filter = st.radio(
         "Filter review:",

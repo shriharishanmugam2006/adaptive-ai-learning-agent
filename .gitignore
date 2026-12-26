@@ -26,6 +26,12 @@ data/
 .vscode/
 .idea/
 
-# Build files
+# Build files and Node dependencies
 dist/
 build/
+node_modules/
+
+# Local backups
+backups/
+*.bak
+*.backup

@@ -15,13 +15,15 @@ SAMPLE_DOCS_DIR = BASE_DIR / "sample_docs"
 # Load .env if present (never fail when absent)
 load_dotenv(dotenv_path=ENV_PATH, override=False)
 
-APP_NAME = "QUIZ AI"
-APP_TAGLINE = "AI-Based Automatic Quiz Generation System"
+APP_NAME = "Lumina Learn"
+APP_TAGLINE = "Learn Smarter. Understand Deeper."
 DEFAULT_OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 DEFAULT_OPENROUTER_MODEL = "prime-intellect/intellect-4:free"
 DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
+DEFAULT_FREELLMAPI_BASE_URL = "http://127.0.0.1:31415/v1"
+DEFAULT_FREELLMAPI_MODEL = "auto"
 DEFAULT_AI_PROVIDER_MODE = "auto"
-VALID_AI_PROVIDER_MODES = ("auto", "gemini", "openrouter", "local")
+VALID_AI_PROVIDER_MODES = ("auto", "gemini", "openrouter", "freellmapi", "local")
 SUPPORTED_EXTENSIONS = (".pdf", ".txt")
 MAX_UPLOAD_SIZE_MB = 15
 MAX_UPLOAD_SIZE_BYTES = MAX_UPLOAD_SIZE_MB * 1024 * 1024
@@ -35,6 +37,7 @@ DEFAULT_QUESTIONS = 5
 
 SOURCE_OPENROUTER = "openrouter_ai"
 SOURCE_GEMINI = "gemini_ai"
+SOURCE_FREELLMAPI = "freellmapi_ai"
 SOURCE_LOCAL = "local_ai"
 SOURCE_SAMPLE = "sample_preview"
 
@@ -143,6 +146,49 @@ def get_openrouter_base_url() -> str:
 def is_openrouter_configured() -> bool:
     """Return True when a non-placeholder OpenRouter API key is configured."""
     return bool(get_openrouter_api_key())
+
+
+def get_freellmapi_api_key() -> str:
+    """Return the configured FreeLLMAPI key, or empty string if unset/placeholder."""
+    key = os.getenv("FREELLMAPI_API_KEY", "").strip()
+    if key.lower() in _PLACEHOLDER_KEYS and ENV_PATH.exists():
+        load_dotenv(dotenv_path=ENV_PATH, override=True)
+        key = os.getenv("FREELLMAPI_API_KEY", "").strip()
+    if key.lower() in _PLACEHOLDER_KEYS:
+        key = _read_st_secret("FREELLMAPI_API_KEY")
+    if key.lower() in _PLACEHOLDER_KEYS:
+        return ""
+    return key
+
+
+def get_freellmapi_model() -> str:
+    """Return the configured FreeLLMAPI model name."""
+    model = _get_setting("FREELLMAPI_MODEL", DEFAULT_FREELLMAPI_MODEL)
+    return model or DEFAULT_FREELLMAPI_MODEL
+
+
+def get_freellmapi_base_url() -> str:
+    """Return the configured FreeLLMAPI OpenAI-compatible base URL."""
+    url = _get_setting("FREELLMAPI_BASE_URL", DEFAULT_FREELLMAPI_BASE_URL).rstrip("/")
+    return url or DEFAULT_FREELLMAPI_BASE_URL
+
+
+def is_freellmapi_configured() -> bool:
+    """Return True when FreeLLMAPI API key and base URL are configured."""
+    return bool(get_freellmapi_api_key() and get_freellmapi_base_url())
+
+
+def get_freellmapi_timeout_seconds() -> int:
+    """Return timeout in seconds for FreeLLMAPI requests."""
+    rl = get_rate_limit_config()
+    default_timeout = max(45, rl["request_timeout_seconds"])
+    return _get_int_setting("FREELLMAPI_REQUEST_TIMEOUT_SECONDS", default_timeout, minimum=5)
+
+
+def is_freellmapi_autostart_enabled() -> bool:
+    """Return True when automatic FreeLLMAPI Desktop startup is enabled via FREELLMAPI_AUTOSTART."""
+    raw = _get_setting("FREELLMAPI_AUTOSTART", "true").lower()
+    return raw not in ("0", "false", "no", "off")
 
 
 def get_gemini_api_key() -> str:

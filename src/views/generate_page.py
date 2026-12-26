@@ -24,6 +24,7 @@ from src.database import Database
 from src.local_ai import LocalAIUnavailableError, local_concurrency
 from src.provider_manager import (
     PROVIDER_AUTO,
+    PROVIDER_FREELLMAPI,
     PROVIDER_GEMINI,
     PROVIDER_LOCAL,
     PROVIDER_OPENROUTER,
@@ -52,15 +53,13 @@ def _render_active_job_banner(db: Database, user: dict, local_ready: bool) -> No
                 return
             if snap["status"] == "queued":
                 st.info(
-                    f"Queued: **{snap['title']}** — Position **#{snap['queue_position']}** of {snap['total_queued']} "
-                    f"in fair queue ({snap['elapsed_seconds']:.0f}s elapsed). "
-                    "You can freely use Dashboard, Take Quiz, or History while waiting!"
+                    f"Preparing your quiz: **{snap['title']}** ({snap['elapsed_seconds']:.0f}s elapsed). "
+                    "You can continue browsing while it gets ready."
                 )
             elif snap["status"] == "running":
                 st.info(
-                    f"Generating: **{snap['title']}** ({snap['num_questions']} {snap['difficulty']} Qs) "
-                    f"via `{snap['provider']}` ({snap['elapsed_seconds']:.0f}s elapsed). "
-                    "Feel free to browse other pages — it will be saved automatically to SQLite."
+                    f"Analyzing your document and generating **{snap['title']}** "
+                    f"({snap['num_questions']} {snap['difficulty']} questions · {snap['elapsed_seconds']:.0f}s elapsed)."
                 )
             else:
                 st.rerun(scope="app")
@@ -69,22 +68,7 @@ def _render_active_job_banner(db: Database, user: dict, local_ready: bool) -> No
         return
 
     if status == "completed" and latest.get("quiz_id"):
-        provider_tag = {
-            "openrouter_ai": "OpenRouter AI",
-            "gemini_ai": "Gemini AI",
-            "local_ai": "Local AI",
-        }.get(str(latest.get("source") or ""), "AI")
-        if latest.get("cached"):
-            detail = f"reused from shared cache (**0 API calls consumed**)"
-        elif latest.get("partial_reused", 0) > 0:
-            detail = f"reused {latest['partial_reused']} cached MCQ(s) and generated only the missing ones"
-        else:
-            detail = f"generated fresh via `{latest['model_name']}`"
-        st.success(f"Ready! **{latest['title']}** ({provider_tag}) — {detail}.")
-        if latest.get("fallback_used"):
-            st.info(
-                f"Gemini hit a limit/error, so your job transparently switched to free **Local AI** (`{latest['model_name']}`)."
-            )
+        st.success(f"Ready! **{latest['title']}** is ready to start.")
         c_go, c_dis = st.columns([2.2, 1.0])
         with c_go:
             if st.button(
@@ -129,41 +113,19 @@ def render_generate_page(db: Database, user: dict) -> None:
     """Configure and generate quizzes via Gemini AI, free Local AI (Ollama), or Sample Preview."""
     render_hero(
         "AI Quiz Generator",
-        "Centralized AI Provider Manager: Google Gemini (primary) with automatic OpenRouter fallback through LangGraph.",
+        "Create custom multiple-choice quizzes directly from your uploaded study materials.",
     )
 
     summary = get_providers_summary(timeout=1.0)
     or_ready = summary["openrouter"]["available"]
-    or_model = summary["openrouter"]["model"]
     gemini_ready = summary["gemini"]["available"]
-    gemini_model = summary["gemini"]["model"]
+    freellmapi_ready = summary.get("freellmapi", {}).get("available", False)
     local_info = summary["local"]
     local_ready = local_info["available"]
 
-    if gemini_ready and or_ready:
-        st.success(
-            f"**Gemini AI** (`{gemini_model}`) is active as **primary**, with automatic fallback to "
-            f"**OpenRouter** (`{or_model}`) on rate limit, quota, or temporary errors."
-        )
-    elif gemini_ready:
-        st.success(
-            f"**Gemini AI** is active as primary (model: `{gemini_model}`). "
-            "Configure `OPENROUTER_API_KEY` in `.env` to enable automatic OpenRouter fallback."
-        )
-    elif or_ready:
-        st.info(
-            f"**OpenRouter** (`{or_model}`) is currently serving requests because `GEMINI_API_KEY` is not configured in `.env`. "
-            "Add `GEMINI_API_KEY` to activate Gemini as primary with OpenRouter as automatic fallback."
-        )
-    elif local_ready:
-        st.success(
-            f"Free **Local AI (Ollama)** is connected (model: `{local_info['selected_model']}`) — no API key needed."
-        )
-    else:
+    if not (gemini_ready or or_ready or freellmapi_ready or local_ready):
         render_preview_banner(
-            "No live AI provider is currently available. Add `GEMINI_API_KEY` (primary) and/or `OPENROUTER_API_KEY` (fallback) to `.env`, "
-            "or start Ollama locally (`ollama pull qwen2.5:3b`). "
-            "You can still explore the complete quiz workflow using the explicitly labeled Sample Preview button below."
+            "AI Study Assistant is temporarily unavailable. You can still explore the complete quiz workflow using the Sample Preview option below."
         )
 
     docs = db.get_user_documents(user["id"], include_text=False)
@@ -201,59 +163,12 @@ def render_generate_page(db: Database, user: dict) -> None:
                 st.session_state["page"] = "upload"
                 st.rerun()
 
-        # Provider selector (Gemini primary -> OpenRouter automatic fallback)
-        preferred_provider = st.session_state.pop("switch_ai_provider_to", None)
-        if preferred_provider in (PROVIDER_AUTO, PROVIDER_GEMINI, PROVIDER_OPENROUTER, PROVIDER_LOCAL):
-            st.session_state["gen_provider"] = preferred_provider
-            st.session_state["ai_provider_mode"] = preferred_provider
-        elif "gen_provider" not in st.session_state:
-            st.session_state["gen_provider"] = get_effective_provider_mode(
-                st.session_state.get("ai_provider_mode")
-            )
-
-        provider_labels = {
-            PROVIDER_AUTO: "Auto (Gemini Primary → OpenRouter Fallback)",
-            PROVIDER_GEMINI: "Google Gemini AI (Primary)",
-            PROVIDER_OPENROUTER: "OpenRouter AI (Fallback)",
-            PROVIDER_LOCAL: "Local AI — Ollama (Free, Offline)",
-        }
-        provider_choice = st.selectbox(
-            "AI Provider Mode",
-            options=[PROVIDER_AUTO, PROVIDER_GEMINI, PROVIDER_OPENROUTER, PROVIDER_LOCAL],
-            format_func=lambda p: provider_labels[p],
-            key="gen_provider",
+        # Use centralized automatic routing silently in the backend.
+        provider_choice = get_effective_provider_mode(
+            st.session_state.get("ai_provider_mode") or PROVIDER_AUTO
         )
-        st.session_state["ai_provider_mode"] = provider_choice
-
-        selected_local_model = None
+        selected_local_model = local_info["selected_model"] if local_ready else None
         allow_fallback = True
-        if provider_choice == PROVIDER_LOCAL or (provider_choice == PROVIDER_AUTO and local_ready):
-            if local_ready:
-                selected_local_model = st.selectbox(
-                    "Local AI Model (Ollama)",
-                    options=local_info["models"],
-                    index=(
-                        local_info["models"].index(local_info["selected_model"])
-                        if local_info["selected_model"] in local_info["models"]
-                        else 0
-                    ),
-                    key="gen_local_model",
-                )
-            elif provider_choice == PROVIDER_LOCAL:
-                st.info(local_info["reason"])
-
-        if provider_choice == PROVIDER_AUTO and gemini_ready:
-            allow_fallback = st.checkbox(
-                "Automatically switch to free Local AI if Gemini hits quota/rate limits",
-                value=True,
-                key="gen_allow_fallback",
-                disabled=not local_ready,
-                help=(
-                    "Falls back transparently to your running Ollama model if Gemini returns quota or temporary errors."
-                    if local_ready
-                    else "Start Ollama locally to enable automatic free fallback."
-                ),
-            )
 
         default_title = (
             f"{selected_doc['filename'].rsplit('.', 1)[0].replace('_', ' ').title()} Quiz"
@@ -301,17 +216,18 @@ def render_generate_page(db: Database, user: dict) -> None:
         )
 
         bypass_cache = st.checkbox(
-            "Force fresh AI generation (bypass recent quiz cache)",
+            "Generate a fresh set of questions",
             value=False,
             key="gen_bypass_cache",
-            help="Reusing identical recent requests from cache saves API quota and speeds up response time.",
+            help="Create brand-new questions even if a similar quiz was generated recently.",
         )
 
         provider_can_run = (
             (provider_choice == PROVIDER_OPENROUTER and or_ready)
             or (provider_choice == PROVIDER_GEMINI and gemini_ready)
+            or (provider_choice == PROVIDER_FREELLMAPI and freellmapi_ready)
             or (provider_choice == PROVIDER_LOCAL and local_ready)
-            or (provider_choice == PROVIDER_AUTO and (or_ready or gemini_ready or local_ready))
+            or (provider_choice == PROVIDER_AUTO and (or_ready or gemini_ready or freellmapi_ready or local_ready))
         )
 
         st.markdown("<div style='height:0.4rem;'></div>", unsafe_allow_html=True)
@@ -427,84 +343,21 @@ def render_generate_page(db: Database, user: dict) -> None:
                 st.session_state["page"] = "quiz"
                 st.rerun()
 
-        snap = get_api_status_snapshot(user["id"])
-        usage = snap["usage"]
-        conc = snap["concurrency"]
-        tel = snap["telemetry"]
-        loc_conc = local_concurrency.status()
-        q_stats = quiz_job_queue.queue_stats()
-        pool_stats = db.get_question_cache_stats()
-        st.caption(
-            f"Gemini guard — You: **{usage['user_minute_used']}/{usage['user_minute_limit']}** req/min, "
-            f"**{usage['user_day_used']}/{usage['user_day_limit']}** req/24h · "
-            f"Queue: **{q_stats['queued']} waiting, {q_stats['running']} running** · "
-            f"Pool: **{pool_stats['total_cached_questions']} Qs** ({pool_stats['total_reuses']} reuses)"
-        )
-        with st.expander("API Quota, Cache Savings & Queue Monitor"):
-            sc1, sc2, sc3, sc4 = st.columns(4)
-            sc1.metric("Calls Saved", str(tel["estimated_api_calls_saved"]))
-            sc2.metric("Tokens Saved", f"~{tel['estimated_tokens_saved']:,}")
-            sc3.metric("Shared Pool Qs", str(pool_stats["total_cached_questions"]))
-            sc4.metric("Pool Reuses", str(pool_stats["total_reuses"]))
-            sc5, sc6, sc7, sc8 = st.columns(4)
-            sc5.metric("Gemini OK", str(tel["succeeded"]))
-            sc6.metric("Cache Hits", str(tel["cache_hits"] + tel["persistent_cache_hits"]))
-            sc7.metric("Queue Depth", str(q_stats["queued"]))
-            sc8.metric(
-                "Errors/Limits",
-                str(tel["rate_limited"] + tel["quota_errors"] + tel["transient_errors"] + tel["concurrency_timeouts"]),
-            )
-            st.caption(
-                f"Gemini/OpenRouter peak concurrency: {tel['peak_in_flight']}/{conc['max_concurrent']} · "
-                f"Local AI peak concurrency: {loc_conc['peak_in_flight']}/{loc_conc['max_concurrent']} · "
-                f"Documents cached: {pool_stats['unique_documents']} · "
-                "Evaluation uses 0 AI API calls (100% local Python + SQLite)."
-            )
-            recent_logs = get_recent_ai_logs(limit=10)
-            if recent_logs:
-                st.markdown("**Recent AI Request Logs (no secrets logged)**")
-                for entry in recent_logs:
-                    fb = " [FALLBACK]" if entry["fallback_used"] else ""
-                    st.caption(
-                        f"`{entry['timestamp']}` · **{entry['feature']}** · `{entry['provider']}` "
-                        f"(`{entry['model']}`) · {entry['status']}{fb} · {entry['latency_ms']}ms"
-                    )
+        # Internal quota protection, caching, rate limiting & fair queue remain active in the backend.
 
     with col_info:
         st.markdown(
             """
             <div class="info-card">
-                <h4 style="margin:0 0 0.5rem 0; color:var(--heading);">LangGraph Workflow</h4>
+                <h4 style="margin:0 0 0.5rem 0; color:var(--heading);">How It Works</h4>
                 <ol style="margin:0; padding-left:1.2rem; color:var(--body); font-size:0.86rem; line-height:1.65;">
-                    <li><strong>prepare_document</strong> — selects &amp; trims key excerpts.</li>
-                    <li><strong>generate_questions</strong> — calls Gemini AI <em>or</em> free Local AI (Ollama) with structured JSON.</li>
-                    <li><strong>validate_questions</strong> — checks 4 unique options, valid index, and deduplicates stems.</li>
-                    <li><strong>Conditional Retry</strong> — re-prompts with error feedback if questions fail checks.</li>
-                    <li><strong>finalize_quiz</strong> — shuffles options and persists to SQLite.</li>
+                    <li><strong>Select your document</strong> — choose any uploaded PDF or TXT note.</li>
+                    <li><strong>Set difficulty &amp; length</strong> — pick Easy, Medium, or Hard questions.</li>
+                    <li><strong>Add a topic focus</strong> — optionally target a specific chapter or concept.</li>
+                    <li><strong>Automatic quality check</strong> — every question has 4 unique options and a verified answer.</li>
+                    <li><strong>Track progress</strong> — resume anytime from Continue Learning on your dashboard.</li>
                 </ol>
             </div>
             """,
             unsafe_allow_html=True,
         )
-
-        trace = st.session_state.get("last_gen_trace")
-        if trace:
-            with st.expander("Last Pipeline Execution Trace", expanded=True):
-                for step in trace:
-                    st.code(step, language=None)
-        else:
-            st.markdown(
-                """
-                <div class="info-card">
-                    <h4 style="margin:0 0 0.35rem 0; color:var(--heading);">Free Local AI Setup (Optional)</h4>
-                    <p style="font-size:0.84rem; color:var(--body); margin:0; line-height:1.55;">
-                        On your laptop (16 GB RAM / RTX 3060), run Ollama locally for zero-cost quiz generation:<br/>
-                        <code>ollama pull qwen2.5:3b</code><br/>
-                        <span style="font-size:0.79rem; color:var(--muted);">
-                        Note: Streamlit Community Cloud free tier (~1 GB RAM, no GPU) cannot host Ollama inside the app container.
-                        </span>
-                    </p>
-                </div>
-                """,
-                unsafe_allow_html=True,
-            )

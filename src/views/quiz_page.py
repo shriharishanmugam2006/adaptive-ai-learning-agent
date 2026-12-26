@@ -60,6 +60,20 @@ def _finalize_and_submit(
         )
 
     st.session_state["last_attempt_id"] = attempt_id
+    try:
+        db.upsert_learning_activity(
+            user_id=user_id,
+            activity_type="quiz",
+            resource_key=f"quiz:{state['quiz_id']}",
+            title=state["title"],
+            status="completed",
+            progress_pct=100.0,
+            progress_label=f"Completed ({len(state['answers'])}/{len(state['answers'])})",
+            state=None,
+            allow_reopen=True,
+        )
+    except Exception:
+        pass
     st.session_state["flash_info"] = (
         "Time expired — your quiz was automatically submitted and saved."
         if auto_submitted
@@ -69,6 +83,38 @@ def _finalize_and_submit(
     st.session_state.pop("confirm_submit_quiz", None)
     st.session_state["page"] = "results"
     return True, ""
+
+
+def _persist_quiz_progress(db: Database, user_id: int, state: dict, total: int) -> None:
+    """Persist unfinished quiz state to SQLite for Continue Learning & restart recovery."""
+    answered = sum(1 for v in state.get("answers", {}).values() if v is not None)
+    pct = round((answered / max(1, total)) * 100.0, 1)
+    try:
+        db.upsert_learning_activity(
+            user_id=user_id,
+            activity_type="quiz",
+            resource_key=f"quiz:{state['quiz_id']}",
+            title=state["title"],
+            status="in_progress",
+            progress_pct=pct,
+            progress_label=f"{answered} of {total} questions answered",
+            state={
+                "nonce": state["nonce"],
+                "submission_token": state["submission_token"],
+                "quiz_id": state["quiz_id"],
+                "title": state["title"],
+                "difficulty": state["difficulty"],
+                "source": state["source"],
+                "duration_seconds": state["duration_seconds"],
+                "start_ts": state["start_ts"],
+                "started_at_iso": state["started_at_iso"],
+                "current_idx": state["current_idx"],
+                "answers": {str(k): v for k, v in state["answers"].items()},
+            },
+            allow_reopen=True,
+        )
+    except Exception:
+        pass
 
 
 def _init_quiz_session(quiz: dict) -> dict:
@@ -155,7 +201,9 @@ def render_quiz_page(db: Database, user: dict) -> None:
         with col_s:
             if st.button("Start Quiz Now", type="primary", use_container_width=True, key="btn_start_quiz"):
                 st.session_state["selected_quiz_id"] = chosen["id"]
-                st.session_state["active_quiz"] = _init_quiz_session(chosen)
+                new_state = _init_quiz_session(chosen)
+                st.session_state["active_quiz"] = new_state
+                _persist_quiz_progress(db, user["id"], new_state, len(chosen["questions"]))
                 st.session_state.pop("confirm_submit_quiz", None)
                 st.rerun()
         with col_b:
@@ -254,6 +302,7 @@ def render_quiz_page(db: Database, user: dict) -> None:
         val = st.session_state.get(radio_key)
         if "active_quiz" in st.session_state:
             st.session_state["active_quiz"]["answers"][qid] = val
+            _persist_quiz_progress(db, user["id"], st.session_state["active_quiz"], total)
 
     st.radio(
         "Select your answer:",

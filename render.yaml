@@ -1,0 +1,40 @@
+services:
+  - type: web
+    name: lumina-ai-backend
+    runtime: python
+    plan: free
+    region: oregon
+    buildCommand: pip install --upgrade pip && pip install -r backend/requirements.txt
+    startCommand: uvicorn backend.app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    autoDeploy: false
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.10"
+      - key: APP_ENV
+        value: production
+      # Set explicitly in Render Dashboard (comma-separated, no trailing slash, no wildcard *)
+      # Example: https://lumina-ai.pages.dev
+      - key: CORS_ORIGINS
+        sync: false
+      # Supabase configuration (set in Render Dashboard)
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_ANON_KEY
+        sync: false
+      - key: SUPABASE_JWT_AUDIENCE
+        value: authenticated
+      # Optional legacy HS256 secret (not needed when project uses ES256/JWKS)
+      - key: SUPABASE_JWT_SECRET
+        sync: false
+      # AI provider configuration (set in Render Dashboard; never expose in frontend)
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        value: gemini-3.5-flash-lite
+      - key: OPENROUTER_API_KEY
+        sync: false
+      - key: OPENROUTER_MODEL
+        value: prime-intellect/intellect-4:free
+      - key: AI_PROVIDER_MODE
+        value: auto

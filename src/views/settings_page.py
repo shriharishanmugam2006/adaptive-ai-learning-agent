@@ -56,7 +56,7 @@ def render_settings_page(db: Database, user: dict) -> None:
     """Render SaaS Settings with full Theme Customisation, AI Provider Manager & Account."""
     render_hero(
         "Settings",
-        "Personalise your workspace appearance, colour themes, AI provider routing, and account.",
+        "Personalise your workspace appearance, colour themes, and account preferences.",
     )
 
     active_theme = get_active_theme()
@@ -224,144 +224,26 @@ def render_settings_page(db: Database, user: dict) -> None:
     st.divider()
 
     # ------------------------------------------------------------------
-    # AI PROVIDER MANAGER & ACCOUNT
+    # ACCOUNT & WORKSPACE PREFERENCES
     # ------------------------------------------------------------------
-    col_left, col_right = st.columns([1.15, 1.0], gap="medium")
-
-    with col_left:
-        st.markdown("#### AI Provider Manager")
-        summary = get_providers_summary(timeout=0.8)
-        cfg_check = validate_ai_configuration()
-        current_mode = get_effective_provider_mode(st.session_state.get("ai_provider_mode"))
-
-        mode_labels = {
-            PROVIDER_AUTO: "Automatic Mode (Gemini → OpenRouter fallback)",
-            PROVIDER_GEMINI: "Gemini Mode (Primary only)",
-            PROVIDER_OPENROUTER: "OpenRouter Mode (Secondary only)",
-            PROVIDER_LOCAL: "Local AI Mode (Ollama)",
-        }
-        chosen_mode = st.selectbox(
-            "Active routing mode",
-            options=[PROVIDER_AUTO, PROVIDER_GEMINI, PROVIDER_OPENROUTER, PROVIDER_LOCAL],
-            index=[PROVIDER_AUTO, PROVIDER_GEMINI, PROVIDER_OPENROUTER, PROVIDER_LOCAL].index(
-                current_mode
-            ),
-            format_func=lambda m: mode_labels[m],
-            key="settings_ai_mode",
-            help="Automatic mode tries Gemini first and switches to OpenRouter on rate limit, quota, or temporary errors.",
-        )
-        st.session_state["ai_provider_mode"] = chosen_mode
-
-        if chosen_mode == PROVIDER_GEMINI:
-            cur_prov = "Gemini AI"
-            cur_model = summary["gemini"]["model"]
-            fb_status = "Disabled (manual mode)"
-        elif chosen_mode == PROVIDER_OPENROUTER:
-            cur_prov = "OpenRouter AI"
-            cur_model = summary["openrouter"]["model"]
-            fb_status = "Disabled (manual mode)"
-        elif chosen_mode == PROVIDER_LOCAL:
-            cur_prov = "Local AI (Ollama)"
-            cur_model = summary["local"]["selected_model"]
-            fb_status = "Disabled (manual mode)"
-        else:
-            if summary["gemini"]["available"]:
-                cur_prov = "Gemini AI (Primary)"
-                cur_model = summary["gemini"]["model"]
-                fb_status = (
-                    "Enabled (Gemini → OpenRouter)"
-                    if summary["openrouter"]["available"]
-                    else "Inactive (OpenRouter key not configured)"
-                )
-            elif summary["openrouter"]["available"]:
-                cur_prov = "OpenRouter AI"
-                cur_model = summary["openrouter"]["model"]
-                fb_status = "Gemini key missing"
-            else:
-                cur_prov = "Sample Preview Mode"
-                cur_model = "None"
-                fb_status = "Unavailable"
-
-        g_badge = '<span class="badge badge-easy">Configured</span>' if summary["gemini"]["available"] else '<span class="badge badge-sample">Not set</span>'
-        o_badge = '<span class="badge badge-easy">Configured</span>' if summary["openrouter"]["available"] else '<span class="badge badge-sample">Not set</span>'
-
-        st.markdown(
-            f"""
-            <div class="info-card">
-                <div style="display:grid; grid-template-columns:1fr 1fr; gap:0.75rem; font-size:0.84rem;">
-                    <div>
-                        <div style="color:var(--muted); font-size:0.72rem; text-transform:uppercase; font-weight:600;">Current Provider</div>
-                        <div style="color:var(--heading); font-weight:600; margin-top:0.15rem;">{html.escape(cur_prov)}</div>
-                    </div>
-                    <div>
-                        <div style="color:var(--muted); font-size:0.72rem; text-transform:uppercase; font-weight:600;">Selected Model</div>
-                        <div style="color:var(--heading); font-weight:600; margin-top:0.15rem;">{html.escape(cur_model)}</div>
-                    </div>
-                    <div>
-                        <div style="color:var(--muted); font-size:0.72rem; text-transform:uppercase; font-weight:600;">Fallback Status</div>
-                        <div style="color:var(--heading); font-weight:500; margin-top:0.15rem;">{html.escape(fb_status)}</div>
-                    </div>
-                    <div>
-                        <div style="color:var(--muted); font-size:0.72rem; text-transform:uppercase; font-weight:600;">API Keys</div>
-                        <div style="color:var(--body); margin-top:0.15rem;">Stored securely in <code>.env</code></div>
-                    </div>
-                </div>
-                <hr style="margin:0.75rem 0;" />
-                <div style="display:flex; justify-content:space-between; align-items:center; font-size:0.83rem; margin-bottom:0.35rem;">
-                    <span><strong style="color:var(--heading);">Google Gemini</strong> · <code>{html.escape(summary['gemini']['model'])}</code></span>
-                    {g_badge}
-                </div>
-                <div style="display:flex; justify-content:space-between; align-items:center; font-size:0.83rem;">
-                    <span><strong style="color:var(--heading);">OpenRouter</strong> · <code>{html.escape(summary['openrouter']['model'])}</code></span>
-                    {o_badge}
-                </div>
+    st.markdown("#### Account Profile")
+    provider_text = {
+        "google": "Google Account",
+        "local+google": "Email/Password + Google",
+    }.get(user.get("auth_provider", "local"), "Email / Password")
+    st.markdown(
+        f"""
+        <div class="info-card">
+            <div style="font-size:1.0rem; font-weight:700; color:var(--heading);">{html.escape(user['full_name'])}</div>
+            <div style="font-size:0.82rem; color:var(--muted); margin-top:0.18rem;">@{html.escape(user['username'])} · {html.escape(user['email'])}</div>
+            <div style="margin-top:0.55rem;">
+                <span class="badge badge-medium">{html.escape(provider_text)}</span>
+                <span class="badge badge-easy">Private Study Workspace</span>
             </div>
-            """,
-            unsafe_allow_html=True,
-        )
-        for warn in cfg_check["warnings"]:
-            st.warning(warn)
-
-    with col_right:
-        st.markdown("#### Account Profile")
-        provider_text = {
-            "google": "Google Account (OIDC)",
-            "local+google": "Email/Password + Google",
-        }.get(user.get("auth_provider", "local"), "Email / Password")
-        st.markdown(
-            f"""
-            <div class="info-card">
-                <div style="font-size:1.0rem; font-weight:700; color:var(--heading);">{html.escape(user['full_name'])}</div>
-                <div style="font-size:0.82rem; color:var(--muted); margin-top:0.18rem;">@{html.escape(user['username'])} · {html.escape(user['email'])}</div>
-                <div style="margin-top:0.55rem;">
-                    <span class="badge badge-medium">{html.escape(provider_text)}</span>
-                    <span class="badge badge-easy">Isolated SQLite Data</span>
-                </div>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
-
-        st.markdown("#### Usage & Cache Summary")
-        snap = get_api_status_snapshot(user["id"])
-        tel = snap["telemetry"]
-        q_stats = quiz_job_queue.queue_stats()
-        pool = db.get_question_cache_stats()
-        m1, m2 = st.columns(2)
-        m1.metric("API Calls Saved", str(tel["estimated_api_calls_saved"]))
-        m2.metric("Shared Pool Qs", str(pool["total_cached_questions"]))
-        m3, m4 = st.columns(2)
-        m3.metric("Queue Waiting", str(q_stats["queued"]))
-        m4.metric("Errors / Limits", str(tel["rate_limited"] + tel["quota_errors"] + tel["transient_errors"]))
-
-        recent_logs = get_recent_ai_logs(limit=8)
-        with st.expander("Recent AI Request Logs (no secrets)", expanded=False):
-            if not recent_logs:
-                st.caption("No AI requests logged in this session yet.")
-            else:
-                for entry in recent_logs:
-                    fb = " · fallback" if entry["fallback_used"] else ""
-                    st.caption(
-                        f"`{entry['timestamp']}` · **{entry['feature']}** · `{entry['provider']}` · "
-                        f"{entry['status']}{fb} · {entry['latency_ms']}ms"
-                    )
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+    st.caption(
+        "Your documents, quizzes, learning history, and theme preferences are stored privately under your account."
+    )
