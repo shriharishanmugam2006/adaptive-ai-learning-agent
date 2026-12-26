@@ -171,7 +171,7 @@ export function DashboardPage() {
         </div>
       </div>
 
-      <div className="grid lg:grid-cols-2 gap-5">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
         <div className="card-surface p-5">
           <h2 className="text-base font-bold mb-3" style={{ color: 'var(--text-primary)' }}>Recent Documents</h2>
           {docs.length === 0 ? (
@@ -182,7 +182,7 @@ export function DashboardPage() {
             <div className="space-y-2">
               {docs.slice(0, 5).map((d) => (
                 <div key={d.id} className="panel-surface px-4 py-2.5 flex items-center justify-between text-sm">
-                  <span className="flex items-center gap-2 font-medium truncate" style={{ color: 'var(--text-primary)' }}>
+                  <span className="min-w-0 flex items-center gap-2 font-medium truncate" style={{ color: 'var(--text-primary)' }}>
                     <FileText className="w-4 h-4 shrink-0" style={{ color: 'var(--accent-color)' }} />
                     <span className="truncate">{d.filename}</span>
                   </span>
