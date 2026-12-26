@@ -153,8 +153,8 @@ export function Layout() {
             >
               {mobileOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
             </button>
-            <span className="text-sm font-semibold" style={{ color: 'var(--text-secondary)' }}>
-              LUMINA AI <span style={{ color: 'var(--text-muted)' }}>· Learn Smarter. Test Better.</span>
+            <span className="text-sm font-semibold whitespace-nowrap" style={{ color: 'var(--text-secondary)' }}>
+              LUMINA AI <span className="hidden lg:inline" style={{ color: 'var(--text-muted)' }}>· Learn Smarter. Test Better.</span>
             </span>
           </div>
 
@@ -188,7 +188,7 @@ export function Layout() {
               }
             >
               <Moon className="w-3.5 h-3.5" />
-              Dark
+              <span className="hidden sm:inline">Dark</span>
             </button>
             <button
               type="button"
@@ -201,7 +201,7 @@ export function Layout() {
               }
             >
               <Sun className="w-3.5 h-3.5" />
-              Light
+              <span className="hidden sm:inline">Light</span>
             </button>
           </div>
         </header>
