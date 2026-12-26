@@ -18,6 +18,7 @@ from backend.app.routes import (
     quizzes,
     settings as settings_route,
     spark,
+    support,
     trivia,
 )
 from backend.app.routes.studio import (
@@ -89,3 +90,4 @@ app.include_router(mindmaps_router, prefix=API_PREFIX)
 app.include_router(presentations_router, prefix=API_PREFIX)
 app.include_router(analytics.router, prefix=API_PREFIX)
 app.include_router(settings_route.router, prefix=API_PREFIX)
+app.include_router(support.router, prefix=API_PREFIX)

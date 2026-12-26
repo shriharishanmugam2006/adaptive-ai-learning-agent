@@ -2,8 +2,10 @@ import React, { useState } from 'react';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import {
   BarChart3,
+  HelpCircle,
   History,
   LayoutDashboard,
+  LifeBuoy,
   LogOut,
   Menu,
   MessageSquare,
@@ -17,6 +19,8 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
+import { QuickGuide } from './QuickGuide';
+import { QuickHelp } from './QuickHelp';
 
 const NAV_ITEMS = [
   { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
@@ -34,6 +38,8 @@ export function Layout() {
   const { mode, setMode } = useTheme();
   const navigate = useNavigate();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [guideOpen, setGuideOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
 
   const handleLogout = async () => {
     await signOut();
@@ -155,6 +161,24 @@ export function Layout() {
           <div className="flex items-center gap-1.5">
             <button
               type="button"
+              onClick={() => setGuideOpen(true)}
+              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold btn-outline transition"
+              title="Open Quick Guide & Tour"
+            >
+              <HelpCircle className="w-3.5 h-3.5" style={{ color: 'var(--accent-color)' }} />
+              <span className="hidden sm:inline">Quick Guide</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setHelpOpen(true)}
+              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold btn-accent transition"
+              title="Open Quick Help Support Assistant"
+            >
+              <LifeBuoy className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Quick Help</span>
+            </button>
+            <button
+              type="button"
               onClick={() => setMode('dark')}
               className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition"
               style={
@@ -185,6 +209,8 @@ export function Layout() {
         <main className="flex-1 p-4 md:p-6 max-w-7xl w-full mx-auto">
           <Outlet />
         </main>
+        <QuickGuide open={guideOpen} onClose={() => setGuideOpen(false)} />
+        <QuickHelp open={helpOpen} onClose={() => setHelpOpen(false)} />
       </div>
     </div>
   );
