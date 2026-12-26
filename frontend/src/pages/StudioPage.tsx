@@ -430,3 +430,155 @@ export function StudioPage() {
                           onChange={(e) => setQuizTextAnswers((prev) => ({ ...prev, [i]: e.target.value }))}
                           placeholder={qType === 'fill_blank' ? 'Type the missing term…' : 'Type your short answer…'}
                           className="w-full px-3 py-2 rounded-lg text-xs input-surface"
+                        />
+                      )
+                    ) : (
+                      <div className="grid sm:grid-cols-2 gap-2 text-xs">
+                        {displayOpts.map((opt, oi) => {
+                          const selected = chosenIdx === oi;
+                          const isRight = quizSubmitted && isMcqSelectionCorrect(q, oi, opt);
+                          const isWrong = quizSubmitted && selected && !isRight;
+                          return (
+                            <button
+                              key={oi}
+                              type="button"
+                              disabled={quizSubmitted}
+                              onClick={() => setQuizSelections((prev) => ({ ...prev, [i]: oi }))}
+                              className="text-left px-3 py-2 rounded-lg border transition"
+                              style={{
+                                borderColor: isRight ? '#10B981' : isWrong ? '#EF4444' : selected ? 'var(--accent-color)' : 'var(--border-color)',
+                                background: isRight ? 'rgba(16,185,129,0.14)' : isWrong ? 'rgba(239,68,68,0.14)' : selected ? 'var(--accent-soft)' : 'transparent',
+                                color: 'var(--text-primary)',
+                              }}
+                            >
+                              {opt}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                    {quizSubmitted && (
+                      <div className="text-xs pt-1 space-y-1" style={{ color: 'var(--text-muted)' }}>
+                        <div style={{ color: isQuestionRight ? '#10B981' : '#EF4444', fontWeight: 600 }}>
+                          {isQuestionRight
+                            ? 'Correct!'
+                            : `Incorrect · Correct answer: ${correctText || (correctIdx !== null ? `Option ${correctIdx + 1}` : 'Unavailable')}`}
+                        </div>
+                        {(evalItem?.explanation || q.explanation) && (
+                          <div>
+                            <strong>Explanation:</strong> {evalItem?.explanation || q.explanation}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+                {!quizSubmitted ? (
+                  <button
+                    type="button"
+                    disabled={quizEvaluating}
+                    onClick={handleSubmitPracticeQuiz}
+                    className="px-4 py-2 rounded-xl text-sm font-semibold btn-accent"
+                  >
+                    {quizEvaluating ? 'Evaluating…' : 'Submit Answers'}
+                  </button>
+                ) : (
+                  <div className="text-sm font-bold flex flex-wrap gap-3" style={{ color: 'var(--accent-color)' }}>
+                    <span>
+                      Score: {quizScore} / {questions.length} ({quizEvaluation?.percentage ?? Math.round((quizScore / questions.length) * 100)}%)
+                    </span>
+                    {quizEvaluation && (
+                      <span className="text-xs font-medium" style={{ color: 'var(--text-muted)' }}>
+                        Correct: {quizEvaluation.correct_count} · Incorrect: {quizEvaluation.incorrect_count} · Unanswered: {quizEvaluation.unanswered_count}
+                      </span>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+            ) : (
+              <p className="text-sm text-center py-8" style={{ color: 'var(--text-muted)' }}>
+                Select a source and generate unlimited untimed {quizType.replace('_', ' ')} practice questions.
+              </p>
+            )}
+          </div>
+        )}
+
+        {activeTab === 'study_guides' && (
+          result ? (
+            <div className="space-y-4">
+              <div className="flex justify-between items-center">
+                <h3 className="text-lg font-bold" style={{ color: 'var(--text-primary)' }}>
+                  {String(content.title || 'Study Guide')}
+                </h3>
+                <button type="button" onClick={() => downloadJson('lumina-study-guide.json', content)} className="px-2.5 py-1 rounded-lg btn-outline text-xs flex items-center gap-1">
+                  <Download className="w-3 h-3" /> Export
+                </button>
+              </div>
+              {Boolean(content.overview) && <p className="text-sm panel-surface p-4" style={{ color: 'var(--text-secondary)' }}>{String(content.overview)}</p>}
+              {Array.isArray(content.sections) && content.sections.length > 0 ? (
+                <div className="grid md:grid-cols-2 gap-3">
+                  {(content.sections as Array<Record<string, unknown>>).map((sec, i) => (
+                    <div key={i} className="panel-surface p-4 space-y-1.5 text-xs">
+                      <div className="font-bold text-sm" style={{ color: 'var(--accent-color)' }}>{String(sec.heading || sec.title || `Section ${i + 1}`)}</div>
+                      {Boolean(sec.summary) && <p style={{ color: 'var(--text-secondary)' }}>{String(sec.summary)}</p>}
+                      {Array.isArray(sec.points) && (
+                        <ul className="list-disc pl-4 space-y-1" style={{ color: 'var(--text-secondary)' }}>
+                          {(sec.points as string[]).map((pt, pi) => <li key={pi}>{String(pt)}</li>)}
+                        </ul>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <pre className="text-xs whitespace-pre-wrap panel-surface p-4" style={{ color: 'var(--text-secondary)' }}>
+                  {JSON.stringify(content, null, 2)}
+                </pre>
+              )}
+            </div>
+          ) : (
+            <p className="text-sm text-center py-10" style={{ color: 'var(--text-muted)' }}>
+              Select a source and click Generate to create a structured study guide.
+            </p>
+          )
+        )}
+
+        {activeTab === 'infographics' && (
+          result ? (
+            <div className="space-y-4">
+              <div className="flex justify-between items-center">
+                <h3 className="text-lg font-bold" style={{ color: 'var(--text-primary)' }}>
+                  {String(content.title || 'Visual Infographic')}
+                </h3>
+                <button type="button" onClick={() => downloadJson('lumina-infographic.json', content)} className="px-2.5 py-1 rounded-lg btn-outline text-xs flex items-center gap-1">
+                  <Download className="w-3 h-3" /> Export
+                </button>
+              </div>
+              {Array.isArray(content.blocks) && content.blocks.length > 0 ? (
+                <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {(content.blocks as Array<Record<string, unknown>>).map((b, i) => (
+                    <div key={i} className="panel-surface p-4 space-y-1.5 border-t-4" style={{ borderTopColor: 'var(--accent-color)' }}>
+                      <div className="font-bold text-sm" style={{ color: 'var(--text-primary)' }}>{String(b.title || b.label || `Key Point ${i + 1}`)}</div>
+                      {Boolean(b.value) && <div className="text-xl font-extrabold" style={{ color: 'var(--accent-color)' }}>{String(b.value)}</div>}
+                      {Boolean(b.description) && <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>{String(b.description)}</p>}
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <pre className="text-xs whitespace-pre-wrap panel-surface p-4" style={{ color: 'var(--text-secondary)' }}>
+                  {JSON.stringify(content, null, 2)}
+                </pre>
+              )}
+            </div>
+          ) : (
+            <p className="text-sm text-center py-10" style={{ color: 'var(--text-muted)' }}>
+              Select a source and click Generate to create an educational infographic.
+            </p>
+          )
+        )}
+      </div>
+    </div>
+  );
+}
