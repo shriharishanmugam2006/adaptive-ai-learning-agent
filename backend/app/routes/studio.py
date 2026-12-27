@@ -122,6 +122,11 @@ def _build_studio_router(prefix: str, tag: str, artifact_type: str) -> APIRouter
             exc_name = type(exc).__name__
             if exc_name == "QuizGenerationError":
                 logger.warning("%s generation error: %s", artifact_type, str(exc)[:200])
+                if "rate limit" in str(exc).lower():
+                    raise HTTPException(
+                        status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                        detail="AI request limit reached. Wait one minute, then try again.",
+                    ) from exc
                 raise HTTPException(
                     status_code=status.HTTP_502_BAD_GATEWAY,
                     detail="AI provider could not generate this resource right now. Please try again or check provider settings.",
