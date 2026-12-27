@@ -16,6 +16,8 @@ export function DocumentsPage() {
   const [error, setError] = useState('');
   const [status, setStatus] = useState('');
   const [done, setDone] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+  const [adding, setAdding] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const loadDocs = async () => {
@@ -24,6 +26,8 @@ export function DocumentsPage() {
       setDocs(res.documents || []);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not fetch documents.');
+    } finally {
+      setLoaded(true);
     }
   };
 
@@ -46,6 +50,7 @@ export function DocumentsPage() {
       formData.append('file', file);
       await api.upload('/documents/upload', formData);
       setDone(true);
+      setAdding(false);
       setStatus(`Uploaded and extracted ${file.name}.`);
       await loadDocs();
     } catch (err) {
@@ -68,13 +73,11 @@ export function DocumentsPage() {
 
   return (
     <div className="space-y-5">
+      {docs.length > 0 && (
       <div className="card-surface p-5">
         <h2 className="text-base font-bold mb-3" style={{ color: 'var(--text-primary)' }}>
           My Documents ({docs.length})
         </h2>
-        {docs.length === 0 ? (
-          <p className="text-sm" style={{ color: 'var(--text-muted)' }}>No documents yet.</p>
-        ) : (
           <div className="space-y-2">
             {docs.map((d) => (
               <div key={d.id} className="panel-surface px-4 py-3 flex items-center justify-between gap-3">
@@ -110,9 +113,10 @@ export function DocumentsPage() {
               </div>
             ))}
           </div>
-        )}
       </div>
+      )}
 
+      {loaded && (docs.length === 0 || adding) && (
       <div
         onDragOver={(e) => e.preventDefault()}
         onDrop={(e) => {
@@ -123,12 +127,6 @@ export function DocumentsPage() {
         className="card-surface p-8 text-center border-dashed border-2"
         style={{ borderColor: 'var(--border-color)' }}
       >
-        {done ? (
-          <button type="button" onClick={() => { setDone(false); setStatus(''); }} className="text-sm font-semibold underline" style={{ color: 'var(--accent-color)' }}>
-            Upload another file
-          </button>
-        ) : (
-          <>
         <Upload className="w-8 h-8 mx-auto mb-3" style={{ color: 'var(--accent-color)' }} />
         <p className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
           Drag and drop a PDF, TXT, DOCX, or PPTX study document
@@ -149,7 +147,14 @@ export function DocumentsPage() {
             }}
           />
         </label>
-          </>
+      </div>
+      )}
+
+      <div className="text-center">
+        {loaded && docs.length > 0 && !adding && (
+          <button type="button" onClick={() => { setAdding(true); setDone(false); setStatus(''); }} className="text-sm font-semibold underline" style={{ color: 'var(--accent-color)' }}>
+            Upload another file
+          </button>
         )}
         {done && (
           <svg viewBox="0 0 52 52" className="upload-tick w-16 h-16 mx-auto mt-3" aria-hidden="true">
