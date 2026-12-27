@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Mic, MicOff, Pause, Play, Send, Square, Volume2, VolumeX } from 'lucide-react';
+import { BookOpen, Bug, Copy, FileText, Lightbulb, ListChecks, Mic, MicOff, Pause, Play, Send, Square, Volume2, VolumeX } from 'lucide-react';
 import { api } from '../lib/api';
 import { ChatMarkdown, stripCitations } from '../components/ChatMarkdown';
 
@@ -23,12 +23,18 @@ interface SpeechRecognitionInstance {
 
 type SpeechRecognitionCtor = new () => SpeechRecognitionInstance;
 
-const QUICK_PROMPTS = [
-  'Explain this concept simply with an example',
-  'Solve this step-by-step',
-  'Summarize key exam points',
-  'Explain this code error',
-  'Create concise revision notes',
+const STARTERS = [
+  { label: 'Explain simply', icon: Lightbulb, prompt: 'Explain this concept simply with an example: ' },
+  { label: 'Solve step by step', icon: ListChecks, prompt: 'Solve this step-by-step: ' },
+  { label: 'Exam key points', icon: BookOpen, prompt: 'Summarize key exam points on: ' },
+  { label: 'Fix a code error', icon: Bug, prompt: 'Explain this code error: ' },
+  { label: 'Revision notes', icon: FileText, prompt: 'Create concise revision notes on: ' },
+];
+
+const FOLLOW_UPS = [
+  { label: 'Simpler', prompt: 'Explain your last answer in simpler words.' },
+  { label: 'Example', prompt: 'Give a real-world example of your last answer.' },
+  { label: 'Quiz me', prompt: 'Quiz me with 3 questions on your last answer. Wait for my replies before showing the answers.' },
 ];
 
 function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
@@ -46,6 +52,10 @@ export function ChatPage() {
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [optionsOpen, setOptionsOpen] = useState(false);
+  const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
 
   // Voice input state
   const [listening, setListening] = useState(false);
@@ -72,6 +82,15 @@ export function ChatPage() {
       }
     };
   }, []);
+
+  // Show a new question at the bottom, and a new answer from its first line.
+  useEffect(() => {
+    const list = listRef.current;
+    const last = list?.lastElementChild as HTMLElement | null;
+    if (list && last) {
+      list.scrollTop += last.getBoundingClientRect().top - list.getBoundingClientRect().top;
+    }
+  }, [messages.length, loading]);
 
   const stopSpeech = () => {
     if (!ttsSupported) return;
@@ -157,14 +176,22 @@ export function ChatPage() {
     setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   };
 
-  const handleSend = async (e: React.FormEvent) => {
+  const copyAnswer = (text: string, idx: number) => {
+    navigator.clipboard?.writeText(stripCitations(text)).then(() => setCopiedIdx(idx)).catch(() => {});
+  };
+
+  const handleSend = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!input.trim() || loading) return;
+    send(input);
+  };
+
+  const send = async (text: string) => {
+    if (!text.trim() || loading) return;
     if (listening) {
       recognitionRef.current?.stop();
       setListening(false);
     }
-    const question = input.trim();
+    const question = text.trim();
     setInput('');
     setError('');
     setVoiceNotice('');
@@ -197,8 +224,16 @@ export function ChatPage() {
   };
 
   return (
-    <div className="grid lg:grid-cols-4 gap-5">
-      <div className="card-surface p-4 space-y-4 h-fit min-w-0">
+    <div className="grid grid-cols-1 lg:grid-cols-4 gap-3 lg:gap-5">
+      <button
+        type="button"
+        onClick={() => setOptionsOpen((v) => !v)}
+        aria-expanded={optionsOpen}
+        className="lg:hidden px-3 py-2 rounded-xl text-xs font-semibold btn-outline"
+      >
+        {optionsOpen ? 'Hide sources and voice' : `Sources (${selectedIds.length}) and voice`}
+      </button>
+      <div className={`card-surface p-4 space-y-4 h-fit min-w-0 lg:block ${optionsOpen ? 'block' : 'hidden'}`}>
         <div className="space-y-2">
           <h2 className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
             Document Context ({selectedIds.length})
@@ -237,22 +272,26 @@ export function ChatPage() {
         </div>
       </div>
 
-      <div className="lg:col-span-3 min-w-0 card-surface p-5 flex flex-col min-h-[540px]">
-        <div className="flex-1 space-y-4 overflow-y-auto mb-4">
+      <div className="lg:col-span-3 min-w-0 card-surface p-3 lg:p-5 flex flex-col h-[calc(100dvh-8.5rem)] min-h-[360px] lg:h-[calc(100dvh-6.5rem)]">
+        <div ref={listRef} className="flex-1 min-h-0 space-y-4 overflow-y-auto mb-3">
           {messages.length === 0 && (
-            <div className="text-center py-8 space-y-4">
-              <div className="text-sm" style={{ color: 'var(--text-muted)' }}>
-                Ask any academic question, programming problem, or select documents on the left for source-grounded answers.
+            <div className="py-4 space-y-4">
+              <div className="text-lg font-bold" style={{ color: 'var(--text-primary)' }}>
+                What shall we learn today?
               </div>
-              <div className="flex flex-wrap justify-center gap-2">
-                {QUICK_PROMPTS.map((p) => (
+              <div className="grid grid-cols-2 gap-2">
+                {STARTERS.map(({ label, icon: Icon, prompt }) => (
                   <button
-                    key={p}
+                    key={label}
                     type="button"
-                    onClick={() => setInput(p)}
-                    className="px-3 py-1.5 rounded-full text-xs btn-outline"
+                    onClick={() => {
+                      setInput(prompt);
+                      inputRef.current?.focus();
+                    }}
+                    className="p-3 rounded-xl btn-outline text-left text-xs font-semibold space-y-2 transition active:scale-95 last:col-span-2"
                   >
-                    {p}
+                    <Icon className="w-5 h-5" style={{ color: 'var(--accent-color)' }} />
+                    <div>{label}</div>
                   </button>
                 ))}
               </div>
@@ -262,7 +301,7 @@ export function ChatPage() {
           {messages.map((m, i) => (
             <div
               key={i}
-              className={`p-3.5 rounded-xl text-sm whitespace-pre-wrap min-w-0 [overflow-wrap:anywhere] ${m.role === 'user' ? 'ml-auto max-w-[82%]' : 'max-w-[92%]'}`}
+              className={`p-3.5 rounded-xl text-sm whitespace-pre-wrap min-w-0 [overflow-wrap:anywhere] ${m.role === 'user' ? 'ml-auto max-w-[82%]' : 'max-w-full lg:max-w-[92%]'}`}
               style={{
                 background: m.role === 'user' ? 'var(--accent-soft)' : 'var(--bg-panel)',
                 color: 'var(--text-primary)',
@@ -311,7 +350,13 @@ export function ChatPage() {
               )}
             </div>
           ))}
-          {loading && <div className="text-xs animate-pulse" style={{ color: 'var(--text-muted)' }}>Generating response…</div>}
+          {loading && (
+            <div role="status" aria-label="Generating response" className="flex gap-1.5 p-3">
+              {[0, 150, 300].map((delay) => (
+                <span key={delay} className="w-2 h-2 rounded-full animate-bounce motion-reduce:animate-none" style={{ background: 'var(--accent-color)', animationDelay: `${delay}ms` }} />
+              ))}
+            </div>
+          )}
         </div>
 
         {voiceNotice && (
@@ -320,6 +365,23 @@ export function ChatPage() {
           </div>
         )}
         {error && <div className="mb-2.5 p-2.5 rounded-lg text-xs text-red-400 bg-red-500/10 border border-red-500/30">{error}</div>}
+
+        {!loading && messages[messages.length - 1]?.role === 'assistant' && (
+          <div className="flex flex-wrap gap-2 mb-2">
+            {FOLLOW_UPS.map((f) => (
+              <button key={f.label} type="button" onClick={() => send(f.prompt)} className="px-3 py-1.5 rounded-full text-xs font-semibold btn-outline active:scale-95">
+                {f.label}
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={() => copyAnswer(messages[messages.length - 1].content, messages.length - 1)}
+              className="px-3 py-1.5 rounded-full text-xs font-semibold btn-outline flex items-center gap-1"
+            >
+              <Copy className="w-3 h-3" /> {copiedIdx === messages.length - 1 ? 'Copied' : 'Copy'}
+            </button>
+          </div>
+        )}
 
         <form onSubmit={handleSend} className="flex gap-2">
           <button
@@ -338,13 +400,14 @@ export function ChatPage() {
             {listening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
           </button>
           <input
+            ref={inputRef}
             value={input}
             onChange={(e) => setInput(e.target.value)}
             disabled={loading}
             placeholder={
               listening
                 ? 'Listening… speak your question (you can edit before sending)'
-                : 'Ask a question or click the mic to speak…'
+                : 'Ask a question…'
             }
             className="flex-1 min-w-0 px-3.5 py-2.5 rounded-xl text-sm input-surface"
           />
@@ -354,7 +417,7 @@ export function ChatPage() {
             className="px-4 py-2.5 rounded-xl btn-accent flex items-center gap-1.5 text-sm font-semibold shrink-0"
           >
             <Send className="w-4 h-4" />
-            Send
+            <span className="sr-only sm:not-sr-only">Send</span>
           </button>
         </form>
       </div>
