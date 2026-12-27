@@ -37,7 +37,7 @@ export function AuthPage({ initialTab = 'login' }: { initialTab?: 'login' | 'reg
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center p-4" style={{ background: 'var(--bg-primary)' }}>
+    <main className="min-h-screen flex items-center justify-center p-4" style={{ background: 'var(--bg-primary)' }}>
       <div className="w-full max-w-md card-surface p-7 shadow-xl">
         <div className="text-center mb-6">
           <div
@@ -81,8 +81,9 @@ export function AuthPage({ initialTab = 'login' }: { initialTab?: 'login' | 'reg
         <form onSubmit={handleSubmit} className="space-y-3.5">
           {tab === 'register' && (
             <div>
-              <label className="block text-xs font-medium mb-1" style={{ color: 'var(--text-secondary)' }}>Full Name</label>
+              <label htmlFor="full-name" className="block text-xs font-medium mb-1" style={{ color: 'var(--text-secondary)' }}>Full Name</label>
               <input
+                id="full-name"
                 type="text"
                 required
                 value={fullName}
@@ -93,8 +94,9 @@ export function AuthPage({ initialTab = 'login' }: { initialTab?: 'login' | 'reg
             </div>
           )}
           <div>
-            <label className="block text-xs font-medium mb-1" style={{ color: 'var(--text-secondary)' }}>Email</label>
+            <label htmlFor="email" className="block text-xs font-medium mb-1" style={{ color: 'var(--text-secondary)' }}>Email</label>
             <input
+              id="email"
               type="email"
               required
               value={email}
@@ -105,8 +107,9 @@ export function AuthPage({ initialTab = 'login' }: { initialTab?: 'login' | 'reg
           </div>
           {tab !== 'reset' && (
             <div>
-              <label className="block text-xs font-medium mb-1" style={{ color: 'var(--text-secondary)' }}>Password</label>
+              <label htmlFor="password" className="block text-xs font-medium mb-1" style={{ color: 'var(--text-secondary)' }}>Password</label>
               <input
+                id="password"
                 type="password"
                 required
                 minLength={6}
@@ -142,6 +145,6 @@ export function AuthPage({ initialTab = 'login' }: { initialTab?: 'login' | 'reg
           Continue with Google
         </button>
       </div>
-    </div>
+    </main>
   );
 }
