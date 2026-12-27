@@ -19,7 +19,7 @@ export const THEME_PRESETS: ThemePreset[] = [
   { key: 'midnight', name: 'Midnight', description: 'Deep indigo night workspace', accentDark: '#818CF8', accentLight: '#4F46E5', btnDark: '#4338CA', btnLight: '#3730A3' },
   { key: 'teal', name: 'Teal', description: 'Balanced turquoise precision', accentDark: '#2DD4BF', accentLight: '#0D9488', btnDark: '#0D9488', btnLight: '#0F766E' },
   { key: 'monochrome', name: 'Monochrome', description: 'Minimal distraction-free slate', accentDark: '#CBD5E1', accentLight: '#334155', btnDark: '#475569', btnLight: '#1E293B' },
-  { key: 'soft_academic', name: 'Soft Academic', description: 'Signature LUMINA AI lavender', accentDark: '#A78BFA', accentLight: '#6D28D9', btnDark: '#6D28D9', btnLight: '#6D28D9' },
+  { key: 'soft_academic', name: 'Soft Academic', description: 'Signature LUMINA AI lavender', accentDark: '#A78BFA', accentLight: '#5B5FD6', btnDark: '#6D28D9', btnLight: '#5558CF' },
 ];
 
 export function applyThemeCssVars(mode: ThemeMode, presetKey: string): void {
@@ -37,13 +37,13 @@ export function applyThemeCssVars(mode: ThemeMode, presetKey: string): void {
     root.style.setProperty('--accent-soft', `${preset.accentDark}26`);
     root.style.setProperty('--btn-primary', preset.btnDark);
   } else {
-    root.style.setProperty('--bg-primary', '#FAF9FF');
+    root.style.setProperty('--bg-primary', '#F7F6FF');
     root.style.setProperty('--bg-card', '#FFFFFF');
-    root.style.setProperty('--bg-panel', '#F3F4F6');
+    root.style.setProperty('--bg-panel', '#EEF0FF');
     root.style.setProperty('--text-primary', '#1E1B4B');
     root.style.setProperty('--text-secondary', '#334155');
     root.style.setProperty('--text-muted', '#64748B');
-    root.style.setProperty('--border-color', '#E2E8F0');
+    root.style.setProperty('--border-color', '#E0E1F9');
     root.style.setProperty('--accent-color', preset.accentLight);
     root.style.setProperty('--accent-soft', `${preset.accentLight}1A`);
     root.style.setProperty('--btn-primary', preset.btnLight);
