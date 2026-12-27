@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { BookOpen, Bug, Copy, FileText, Lightbulb, ListChecks, Mic, MicOff, Pause, Play, Send, Square, Volume2, VolumeX } from 'lucide-react';
+import { BookOpen, Bug, Copy, FileText, Lightbulb, ListChecks, Mic, MicOff, Pause, Play, Plus, Send, Square, Volume2, VolumeX } from 'lucide-react';
 import { api } from '../lib/api';
 import { ChatMarkdown, stripCitations } from '../components/ChatMarkdown';
 
@@ -224,55 +224,8 @@ export function ChatPage() {
   };
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-4 gap-3 lg:gap-5">
-      <button
-        type="button"
-        onClick={() => setOptionsOpen((v) => !v)}
-        aria-expanded={optionsOpen}
-        className="lg:hidden px-3 py-2 rounded-xl text-xs font-semibold btn-outline"
-      >
-        {optionsOpen ? 'Hide sources and voice' : `Sources (${selectedIds.length}) and voice`}
-      </button>
-      <div className={`card-surface p-4 space-y-4 h-fit min-w-0 lg:block ${optionsOpen ? 'block' : 'hidden'}`}>
-        <div className="space-y-2">
-          <h2 className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
-            Document Context ({selectedIds.length})
-          </h2>
-          <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-            Optional: select sources for document-grounded answers, or ask any academic/coding question directly.
-          </p>
-          {docs.length === 0 ? (
-            <p className="text-xs" style={{ color: 'var(--text-muted)' }}>No uploaded documents found.</p>
-          ) : (
-            docs.map((d) => (
-              <label key={d.id} className="flex items-center gap-2 text-xs cursor-pointer py-1" style={{ color: 'var(--text-secondary)' }}>
-                <input type="checkbox" checked={selectedIds.includes(d.id)} onChange={() => toggleDoc(d.id)} />
-                <span className="truncate">{d.filename}</span>
-              </label>
-            ))
-          )}
-        </div>
-
-        <div className="pt-3 border-t space-y-2" style={{ borderColor: 'var(--border-color)' }}>
-          <div className="text-xs font-bold" style={{ color: 'var(--text-primary)' }}>Voice Assistant</div>
-          <button
-            type="button"
-            onClick={() => {
-              if (voiceEnabled) stopSpeech();
-              setVoiceEnabled((v) => !v);
-            }}
-            className="w-full px-3 py-1.5 rounded-lg text-xs font-semibold btn-outline flex items-center justify-center gap-1.5"
-          >
-            {voiceEnabled ? <Volume2 className="w-3.5 h-3.5" style={{ color: 'var(--accent-color)' }} /> : <VolumeX className="w-3.5 h-3.5" />}
-            {voiceEnabled ? 'Voice Responses On' : 'Voice Responses Off'}
-          </button>
-          <p className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
-            Uses built-in browser speech (no extra API cost; audio is never stored).
-          </p>
-        </div>
-      </div>
-
-      <div className="lg:col-span-3 min-w-0 card-surface p-3 lg:p-5 flex flex-col h-[calc(100dvh-8.5rem)] min-h-[360px] lg:h-[calc(100dvh-6.5rem)]">
+    <div className="max-w-3xl mx-auto w-full">
+      <div className="min-w-0 card-surface p-3 lg:p-5 flex flex-col h-[calc(100dvh-5.5rem)] min-h-[360px] md:h-[calc(100dvh-6.5rem)]">
         <div ref={listRef} className="flex-1 min-h-0 space-y-4 overflow-y-auto mb-3">
           {messages.length === 0 && (
             <div className="py-4 space-y-4">
@@ -383,7 +336,22 @@ export function ChatPage() {
           </div>
         )}
 
+        {selectedIds.length > 0 && (
+          <div className="flex gap-2 overflow-x-auto mb-2">
+            {docs.filter((d) => selectedIds.includes(d.id)).map((d) => (
+              <button key={d.id} type="button" onClick={() => toggleDoc(d.id)} aria-label={`Remove ${d.filename}`} className="shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs btn-outline">
+                <FileText className="w-3 h-3" style={{ color: 'var(--accent-color)' }} />
+                <span className="max-w-[11rem] truncate">{d.filename}</span>
+                <span aria-hidden="true">×</span>
+              </button>
+            ))}
+          </div>
+        )}
+
         <form onSubmit={handleSend} className="flex gap-2">
+          <button type="button" onClick={() => setOptionsOpen(true)} aria-label="Add sources and voice settings" className="px-3 py-2.5 rounded-xl btn-outline shrink-0 active:scale-95">
+            <Plus className="w-4 h-4" />
+          </button>
           <button
             type="button"
             onClick={toggleMic}
@@ -421,6 +389,54 @@ export function ChatPage() {
           </button>
         </form>
       </div>
+
+      {optionsOpen && (
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50" onClick={() => setOptionsOpen(false)}>
+          <div
+            role="dialog"
+            aria-label="Sources and voice"
+            onClick={(e) => e.stopPropagation()}
+            className="w-full sm:max-w-md max-h-[75dvh] overflow-y-auto rounded-t-3xl sm:rounded-3xl p-4 space-y-3"
+            style={{ background: 'var(--bg-card)', color: 'var(--text-primary)' }}
+          >
+            <div className="w-10 h-1 rounded-full mx-auto sm:hidden" style={{ background: 'var(--border-color)' }} />
+            <h2 className="text-base font-bold">Add your notes</h2>
+            {docs.length === 0 && <p className="text-xs">No uploaded documents found. Add one in Upload Documents.</p>}
+            {docs.map((d) => {
+              const on = selectedIds.includes(d.id);
+              return (
+                <button
+                  key={d.id}
+                  type="button"
+                  aria-pressed={on}
+                  onClick={() => toggleDoc(d.id)}
+                  className="w-full flex items-center gap-3 p-3 rounded-2xl border text-left text-sm transition active:scale-95"
+                  style={{ borderColor: on ? 'var(--accent-color)' : 'var(--border-color)', background: on ? 'var(--accent-soft)' : 'transparent' }}
+                >
+                  <FileText className="w-5 h-5 shrink-0" style={{ color: 'var(--accent-color)' }} />
+                  <span className="flex-1 min-w-0 [overflow-wrap:anywhere]">{d.filename}</span>
+                  <span className="shrink-0 font-bold" style={{ color: 'var(--accent-color)' }}>{on ? '✓' : '+'}</span>
+                </button>
+              );
+            })}
+            <button
+              type="button"
+              aria-pressed={voiceEnabled}
+              onClick={() => {
+                if (voiceEnabled) stopSpeech();
+                setVoiceEnabled((v) => !v);
+              }}
+              className="w-full px-3 py-2.5 rounded-2xl text-sm font-semibold btn-outline flex items-center justify-center gap-2"
+            >
+              {voiceEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
+              {voiceEnabled ? 'Voice replies on' : 'Voice replies off'}
+            </button>
+            <button type="button" onClick={() => setOptionsOpen(false)} className="w-full py-2.5 rounded-2xl btn-accent text-sm font-semibold">
+              Done
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
