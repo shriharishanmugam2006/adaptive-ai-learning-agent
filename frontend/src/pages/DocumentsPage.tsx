@@ -38,8 +38,9 @@ export function DocumentsPage() {
   const handleFile = async (file: File) => {
     const ext = file.name.split('.').pop()?.toLowerCase() || '';
     if (!['txt', 'pdf', 'docx', 'pptx'].includes(ext)) {
-      setError('Only .pdf, .txt, .docx, and .pptx files are supported.');
-      return;
+      const message = 'Only .pdf, .txt, .docx, and .pptx files are supported.';
+      setError(message);
+      return message;
     }
     setBusy(true);
     setDone(false);
@@ -55,9 +56,25 @@ export function DocumentsPage() {
       await loadDocs();
     } catch (err) {
       setStatus('');
-      setError(err instanceof Error ? err.message : 'Upload failed.');
+      const message = err instanceof Error ? err.message : 'Upload failed.';
+      setError(message);
+      return message;
     } finally {
       setBusy(false);
+    }
+  };
+
+  // Upload one at a time, and keep a list of any files that failed
+  const handleFiles = async (files: File[]) => {
+    const failed: string[] = [];
+    for (const file of files) {
+      const problem = await handleFile(file);
+      if (problem) failed.push(`${file.name}: ${problem}`);
+    }
+    if (failed.length) {
+      setDone(false);
+      setStatus('');
+      setError(failed.join(' | '));
     }
   };
 
@@ -90,29 +107,30 @@ export function DocumentsPage() {
         onDragOver={(e) => e.preventDefault()}
         onDrop={(e) => {
           e.preventDefault();
-          const f = e.dataTransfer.files[0];
-          if (f) handleFile(f);
+          if (!busy) handleFiles(Array.from(e.dataTransfer.files));
         }}
         className="card-surface p-5 text-center border-dashed border-2"
         style={{ borderColor: 'var(--border-color)' }}
       >
         <Upload className="w-8 h-8 mx-auto mb-3" style={{ color: 'var(--accent-color)' }} />
         <p className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
-          Add a PDF, TXT, DOCX, or PPTX study document
+          Add or drag PDF, TXT, DOCX, or PPTX files here
         </p>
         <p className="text-xs mt-1 mb-4" style={{ color: 'var(--text-muted)' }}>
           Your files are private to your account.
         </p>
         <label className="inline-block px-4 py-2 rounded-xl text-sm font-semibold btn-accent cursor-pointer">
-          Choose File
+          Choose Files
           <input
             type="file"
+            multiple
             accept=".pdf,.txt,.docx,.pptx"
             className="hidden"
             disabled={busy}
             onChange={(e) => {
-              const f = e.target.files?.[0];
-              if (f) handleFile(f);
+              const files = Array.from(e.target.files ?? []);
+              e.target.value = '';
+              handleFiles(files);
             }}
           />
         </label>
