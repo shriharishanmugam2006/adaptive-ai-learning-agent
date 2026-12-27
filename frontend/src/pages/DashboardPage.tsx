@@ -110,26 +110,26 @@ export function DashboardPage() {
       <div className="card-surface p-6 flex flex-col md:flex-row md:items-center md:justify-between gap-6" style={{ background: 'linear-gradient(120deg, var(--bg-card) 40%, var(--accent-soft))' }}>
         <div className="space-y-4">
         <div>
-          <h1 className="text-2xl font-extrabold" style={{ color: 'var(--text-primary)' }}>
+          <h1 className="text-base font-semibold break-words" style={{ color: 'var(--text-secondary)' }}>
             Welcome back, {displayName}
           </h1>
-          <p className="text-3xl font-extrabold mt-3 max-w-md leading-tight">
+          <p className="text-3xl font-extrabold mt-2 max-w-md leading-tight tracking-tight">
             Turn your study materials into <span style={{ color: 'var(--accent-color)' }}>interactive quizzes</span>
           </p>
           <p className="text-sm mt-2 max-w-md" style={{ color: 'var(--text-secondary)' }}>
             Upload notes or PDFs, and let AI generate quizzes for you.
           </p>
         </div>
-        <div className="flex flex-wrap gap-2">
-          <Link to="/documents" className="px-4 py-2 rounded-xl text-sm font-semibold btn-outline flex items-center gap-2">
+        <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
+          <Link to="/documents" className="px-4 py-2 rounded-xl text-sm font-semibold btn-outline flex items-center justify-center gap-2">
             <Upload className="w-4 h-4" />
             Upload Files
           </Link>
-          <Link to="/trivia" className="px-4 py-2 rounded-xl text-sm font-semibold btn-outline flex items-center gap-2">
+          <Link to="/trivia" className="px-4 py-2 rounded-xl text-sm font-semibold btn-outline flex items-center justify-center gap-2">
             <Trophy className="w-4 h-4" style={{ color: 'var(--accent-color)' }} />
             Trivia Time
           </Link>
-          <Link to="/studio" className="px-4 py-2 rounded-xl text-sm font-semibold btn-accent flex items-center gap-2">
+          <Link to="/studio" className="px-4 py-2 rounded-xl text-sm font-semibold btn-accent col-span-2 flex items-center justify-center gap-2">
             <Sparkles className="w-4 h-4" />
             Open Studio
           </Link>
