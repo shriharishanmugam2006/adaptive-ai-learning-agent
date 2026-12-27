@@ -6,9 +6,12 @@ export function stripCitations(text: string): string {
 }
 
 function inline(text: string): React.ReactNode[] {
-  return text.split(/(`[^`]+`|\*\*.+?\*\*)/g).map((part, i) => {
+  return text.split(/(`[^`]+`|\*\*.+?\*\*|\*[^*\s](?:[^*]*[^*\s])?\*)/g).map((part, i) => {
     if (part.length > 4 && part.startsWith('**') && part.endsWith('**')) {
       return <strong key={i}>{part.slice(2, -2)}</strong>;
+    }
+    if (part.length > 2 && part.startsWith('*') && !part.startsWith('**') && part.endsWith('*')) {
+      return <em key={i}>{part.slice(1, -1)}</em>;
     }
     if (part.length > 2 && part.startsWith('`') && part.endsWith('`')) {
       return <code key={i} className="font-mono text-[0.92em]">{part.slice(1, -1)}</code>;
