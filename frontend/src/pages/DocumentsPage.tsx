@@ -94,8 +94,8 @@ export function DocumentsPage() {
             }}
           />
         </label>
-        {status && <p className="text-xs mt-3" style={{ color: 'var(--accent-color)' }}>{status}</p>}
-        {error && <p className="text-xs mt-3 text-red-400">{error}</p>}
+        {status && <p className="text-xs mt-3 break-all" style={{ color: 'var(--accent-color)' }}>{status}</p>}
+        {error && <p className="text-xs mt-3 text-red-400 break-all">{error}</p>}
       </div>
 
       <div className="card-surface p-5">
@@ -111,7 +111,7 @@ export function DocumentsPage() {
                 <div className="min-w-0 flex items-center gap-3">
                   <FileText className="w-4 h-4 shrink-0" style={{ color: 'var(--accent-color)' }} />
                   <div className="min-w-0">
-                    <div className="text-sm font-semibold truncate" style={{ color: 'var(--text-primary)' }}>{d.filename}</div>
+                    <div className="text-sm font-semibold break-all" style={{ color: 'var(--text-primary)' }}>{d.filename}</div>
                     <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
                       {d.file_type.toUpperCase()} · {d.word_count.toLocaleString()} words
                     </div>
