@@ -73,6 +73,12 @@ export function DocumentsPage() {
 
   return (
     <div className="space-y-5">
+      {!loaded && (
+        <p role="status" className="text-sm text-center py-8 animate-pulse" style={{ color: 'var(--text-muted)' }}>
+          Loading your documents… The first load can take up to a minute.
+        </p>
+      )}
+
       {loaded && docs.length > 0 && !adding && (
         <button type="button" onClick={() => { setAdding(true); setDone(false); setStatus(''); }} className="w-full px-4 py-3 rounded-xl text-sm font-semibold btn-accent">
           Upload another file
