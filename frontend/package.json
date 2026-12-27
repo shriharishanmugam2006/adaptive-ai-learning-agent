@@ -11,14 +11,14 @@
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.47.10",
-    "jspdf": "^4.0.0",
+    "jspdf": "^4.2.1",
     "lucide-react": "^0.468.0",
     "markmap-common": "^0.18.9",
     "markmap-view": "^0.18.12",
     "pptxgenjs": "^3.12.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
-    "react-router-dom": "^6.28.1"
+    "react-router-dom": "^6.30.6"
   },
   "devDependencies": {
     "@types/react": "^18.3.18",
