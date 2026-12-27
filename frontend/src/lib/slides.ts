@@ -1,4 +1,4 @@
-export type Slide = { title: string; bullets: string[]; layout?: string; key_takeaway?: string; speaker_notes?: string; source_ref?: string };
+export type Slide = { title: string; bullets: string[]; layout?: string; key_takeaway?: string; speaker_notes?: string; source_ref?: string; concept_details?: string; quiz_question?: string; quiz_answer?: string };
 export const THEMES = {
   navy: { name: 'Navy & Cyan', bg: '#0B1533', card: '#15234A', accent: '#22D3EE', text: '#F8FAFC', muted: '#A5B4CF' },
   light: { name: 'Light', bg: '#F8FAFC', card: '#E8EEF9', accent: '#0369A1', text: '#0F172A', muted: '#475569' },
@@ -7,7 +7,7 @@ export const THEMES = {
 export type Theme = (typeof THEMES)['navy'];
 // Shapes on a 1280x720 (16:9) slide, shared by the preview, PPTX and PDF.
 export type Shape =
-  | { k: 'rect'; x: number; y: number; w: number; h: number; fill: string }
+  | { k: 'rect'; x: number; y: number; w: number; h: number; fill: string; item?: number }
   | { k: 'text'; x: number; y: number; size: number; color: string; lines: string[]; bold?: boolean; center?: boolean };
 
 function wrap(text: string, width: number, height: number, max: number) {
@@ -27,7 +27,7 @@ function wrap(text: string, width: number, height: number, max: number) {
 
 export function layoutSlide(s: Slide, i: number, total: number, t: Theme): Shape[] {
   const out: Shape[] = [{ k: 'rect', x: 0, y: 0, w: 1280, h: 720, fill: t.bg }, { k: 'rect', x: 0, y: 0, w: 14, h: 720, fill: t.accent }];
-  const rect = (x: number, y: number, w: number, h: number, fill: string) => out.push({ k: 'rect', x, y, w, h, fill });
+  const rect = (x: number, y: number, w: number, h: number, fill: string, item?: number) => out.push({ k: 'rect', x, y, w, h, fill, item });
   const text = (v: string, x: number, y: number, w: number, h: number, max: number, color = t.text, bold = false, center = false) =>
     out.push({ k: 'text', x: center ? x + w / 2 : x, y, color, bold, center, ...wrap(v, w, h, max) });
   const items = s.bullets.filter((b) => b.trim()).slice(0, 6);
@@ -44,7 +44,7 @@ export function layoutSlide(s: Slide, i: number, total: number, t: Theme): Shape
       const w = (1140 - (n - 1) * 40) / n;
       items.forEach((b, j) => {
         const x = 70 + j * (w + 40);
-        rect(x, 220, w, 320, t.card);
+        rect(x, 220, w, 320, t.card, j);
         rect(x + w / 2 - 30, 244, 60, 60, t.accent);
         text(String(j + 1), x, 258, w, 40, 28, t.bg, true, true);
         text(b, x + 16, 330, w - 32, 195, 24);
@@ -58,7 +58,7 @@ export function layoutSlide(s: Slide, i: number, total: number, t: Theme): Shape
       items.forEach((b, j) => {
         const x = 70 + (j % cols) * (w + 24);
         const y = 190 + Math.floor(j / cols) * (h + 18);
-        rect(x, y, w, h, t.card);
+        rect(x, y, w, h, t.card, j);
         rect(x, y, 8, h, t.accent);
         text(b, x + 30, y + 14, w - 50, h - 20, 26);
       });
