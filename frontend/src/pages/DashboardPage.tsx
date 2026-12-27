@@ -121,12 +121,12 @@ export function DashboardPage() {
           </p>
         </div>
         <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
-          <Link to="/documents" className="px-4 py-2 rounded-xl text-sm font-semibold btn-outline flex items-center justify-center gap-2">
-            <Upload className="w-4 h-4" />
+          <Link to="/documents" className="px-2 py-2 rounded-xl text-sm font-semibold whitespace-nowrap btn-outline flex items-center justify-center gap-1.5">
+            <Upload className="w-4 h-4 shrink-0" />
             Upload Files
           </Link>
-          <Link to="/trivia" className="px-4 py-2 rounded-xl text-sm font-semibold btn-outline flex items-center justify-center gap-2">
-            <Trophy className="w-4 h-4" style={{ color: 'var(--accent-color)' }} />
+          <Link to="/trivia" className="px-2 py-2 rounded-xl text-sm font-semibold whitespace-nowrap btn-outline flex items-center justify-center gap-1.5">
+            <Trophy className="w-4 h-4 shrink-0" style={{ color: 'var(--accent-color)' }} />
             Trivia Time
           </Link>
           <Link to="/studio" className="px-4 py-2 rounded-xl text-sm font-semibold btn-accent col-span-2 flex items-center justify-center gap-2">
