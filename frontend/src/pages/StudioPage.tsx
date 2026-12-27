@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   BookOpen,
@@ -6,9 +6,11 @@ import {
   ChevronLeft,
   ChevronRight,
   Download,
+  FileText,
   GitBranch,
   Layers,
   LayoutGrid,
+  Plus,
   Presentation,
   Sparkles,
 } from 'lucide-react';
@@ -60,6 +62,17 @@ export function StudioPage() {
   const [quizSubmitted, setQuizSubmitted] = useState(false);
   const [quizEvaluation, setQuizEvaluation] = useState<AssessmentEvaluation | null>(null);
   const [quizEvaluating, setQuizEvaluating] = useState(false);
+
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const workspaceRef = useRef<HTMLDivElement>(null);
+
+  // Bring a freshly generated result into view.
+  useEffect(() => {
+    if (result) workspaceRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }, [result]);
+
+  const toggleSource = (id: string) =>
+    setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
 
   useEffect(() => {
     api
@@ -186,7 +199,7 @@ export function StudioPage() {
       </div>
 
       {/* 6 equally prominent module tabs */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+      <div className="grid grid-cols-3 lg:grid-cols-6 gap-2">
         {TABS.map(({ key, label, icon: Icon }) => {
           const active = activeTab === key;
           return (
@@ -194,52 +207,83 @@ export function StudioPage() {
               key={key}
               type="button"
               onClick={() => switchTab(key)}
-              className="card-surface p-3 flex flex-col items-center gap-1.5 text-center transition"
+              className="card-surface px-1.5 py-3 flex flex-col items-center gap-1.5 text-center transition active:scale-95"
               style={
                 active
                   ? { background: 'var(--btn-primary)', color: '#fff', borderColor: 'var(--btn-primary)' }
                   : { color: 'var(--text-secondary)' }
               }
             >
-              <Icon className="w-4 h-4" />
-              <span className="text-xs font-semibold">{label}</span>
+              <Icon className="w-5 h-5" />
+              <span className="text-[11px] leading-tight font-semibold">{label}</span>
             </button>
           );
         })}
       </div>
 
-      {/* Source selector + Generate button */}
-      <div className="card-surface p-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
-        <div className="flex flex-wrap gap-3 items-center min-w-0">
-          <span className="text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>Sources:</span>
-          {docs.length === 0 ? (
-            <span className="text-xs" style={{ color: 'var(--text-muted)' }}>Upload a document in Upload Documents first.</span>
-          ) : (
-            docs.map((d) => (
-              <label key={d.id} className="flex items-center gap-1.5 text-xs cursor-pointer min-w-0 max-w-full" style={{ color: 'var(--text-secondary)' }}>
-                <input
-                  type="checkbox"
-                  checked={selectedIds.includes(d.id)}
-                  onChange={() =>
-                    setSelectedIds((prev) =>
-                      prev.includes(d.id) ? prev.filter((x) => x !== d.id) : [...prev, d.id]
-                    )
-                  }
-                />
-                <span className="min-w-0 break-all">{d.filename}</span>
-              </label>
-            ))
-          )}
+      {/* Selected sources + Generate */}
+      <div className="card-surface p-3 space-y-3">
+        {selectedIds.length > 0 && (
+          <div className="flex gap-2 overflow-x-auto">
+            {docs.filter((d) => selectedIds.includes(d.id)).map((d) => (
+              <button key={d.id} type="button" onClick={() => toggleSource(d.id)} aria-label={`Remove ${d.filename}`} className="shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs btn-outline">
+                <FileText className="w-3 h-3" style={{ color: 'var(--accent-color)' }} />
+                <span className="max-w-[11rem] truncate">{d.filename}</span>
+                <span aria-hidden="true">×</span>
+              </button>
+            ))}
+          </div>
+        )}
+        <div className="flex gap-2">
+          <button type="button" onClick={() => setSheetOpen(true)} aria-label="Add sources" className="px-3 py-2.5 rounded-xl btn-outline shrink-0 active:scale-95">
+            <Plus className="w-4 h-4" />
+          </button>
+          <button type="button" disabled={loading} onClick={selectedIds.length === 0 ? () => setSheetOpen(true) : generate} className="flex-1 px-4 py-2.5 rounded-xl text-sm font-semibold btn-accent">
+            {loading ? 'Generating…' : selectedIds.length === 0 ? 'Choose your notes' : `Generate ${TABS.find((t) => t.key === activeTab)?.label}`}
+          </button>
         </div>
-        <button type="button" disabled={loading || selectedIds.length === 0} onClick={generate} className="px-4 py-2 rounded-xl text-sm font-semibold btn-accent shrink-0">
-          {loading ? 'Generating…' : `Generate ${TABS.find((t) => t.key === activeTab)?.label}`}
-        </button>
       </div>
+
+      {sheetOpen && (
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50" onClick={() => setSheetOpen(false)}>
+          <div
+            role="dialog"
+            aria-label="Add your notes"
+            onClick={(e) => e.stopPropagation()}
+            className="w-full sm:max-w-md max-h-[75dvh] overflow-y-auto rounded-t-3xl sm:rounded-3xl p-4 space-y-3"
+            style={{ background: 'var(--bg-card)', color: 'var(--text-primary)' }}
+          >
+            <div className="w-10 h-1 rounded-full mx-auto sm:hidden" style={{ background: 'var(--border-color)' }} />
+            <h2 className="text-base font-bold">Add your notes</h2>
+            {docs.length === 0 && <p className="text-xs">Upload a document in Upload Documents first.</p>}
+            {docs.map((d) => {
+              const on = selectedIds.includes(d.id);
+              return (
+                <button
+                  key={d.id}
+                  type="button"
+                  aria-pressed={on}
+                  onClick={() => toggleSource(d.id)}
+                  className="w-full flex items-center gap-3 p-3 rounded-2xl border text-left text-sm transition active:scale-95"
+                  style={{ borderColor: on ? 'var(--accent-color)' : 'var(--border-color)', background: on ? 'var(--accent-soft)' : 'transparent' }}
+                >
+                  <FileText className="w-5 h-5 shrink-0" style={{ color: 'var(--accent-color)' }} />
+                  <span className="flex-1 min-w-0 [overflow-wrap:anywhere]">{d.filename}</span>
+                  <span className="shrink-0 font-bold" style={{ color: 'var(--accent-color)' }}>{on ? '✓' : '+'}</span>
+                </button>
+              );
+            })}
+            <button type="button" onClick={() => setSheetOpen(false)} className="w-full py-2.5 rounded-2xl btn-accent text-sm font-semibold">
+              Done
+            </button>
+          </div>
+        </div>
+      )}
 
       {error && <div className="p-3 rounded-xl text-xs text-red-400 bg-red-500/10 border border-red-500/30">{error}</div>}
 
       {/* Module Workspace */}
-      <div className="card-surface p-6 min-h-[260px]">
+      <div ref={workspaceRef} className="card-surface p-4 sm:p-6 min-h-[260px] scroll-mt-16">
         {activeTab === 'flashcards' && (
           flashcards.length > 0 ? (
             <div className="max-w-lg mx-auto space-y-4">
@@ -393,166 +437,4 @@ export function StudioPage() {
                           disabled={quizSubmitted}
                           value={quizTextAnswers[i] || ''}
                           onChange={(e) => setQuizTextAnswers((prev) => ({ ...prev, [i]: e.target.value }))}
-                          placeholder="Write your descriptive answer…"
-                          className="w-full px-3 py-2 rounded-lg text-xs input-surface"
-                        />
-                      ) : (
-                        <input
-                          type="text"
-                          disabled={quizSubmitted}
-                          value={quizTextAnswers[i] || ''}
-                          onChange={(e) => setQuizTextAnswers((prev) => ({ ...prev, [i]: e.target.value }))}
-                          placeholder={qType === 'fill_blank' ? 'Type the missing term…' : 'Type your short answer…'}
-                          className="w-full px-3 py-2 rounded-lg text-xs input-surface"
-                        />
-                      )
-                    ) : (
-                      <div className="grid sm:grid-cols-2 gap-2 text-xs">
-                        {displayOpts.map((opt, oi) => {
-                          const selected = chosenIdx === oi;
-                          const isRight = quizSubmitted && isMcqSelectionCorrect(q, oi, opt);
-                          const isWrong = quizSubmitted && selected && !isRight;
-                          return (
-                            <button
-                              key={oi}
-                              type="button"
-                              disabled={quizSubmitted}
-                              onClick={() => setQuizSelections((prev) => ({ ...prev, [i]: oi }))}
-                              className="text-left px-3 py-2 rounded-lg border transition"
-                              style={{
-                                borderColor: isRight ? '#10B981' : isWrong ? '#EF4444' : selected ? 'var(--accent-color)' : 'var(--border-color)',
-                                background: isRight ? 'rgba(16,185,129,0.14)' : isWrong ? 'rgba(239,68,68,0.14)' : selected ? 'var(--accent-soft)' : 'transparent',
-                                color: 'var(--text-primary)',
-                              }}
-                            >
-                              {opt}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    )}
-                    {quizSubmitted && (
-                      <div className="text-xs pt-1 space-y-1" style={{ color: 'var(--text-muted)' }}>
-                        <div style={{ color: isQuestionRight ? '#10B981' : '#EF4444', fontWeight: 600 }}>
-                          {isQuestionRight
-                            ? 'Correct!'
-                            : `Incorrect · Correct answer: ${correctText || (correctIdx !== null ? `Option ${correctIdx + 1}` : 'Unavailable')}`}
-                        </div>
-                        {(evalItem?.explanation || q.explanation) && (
-                          <div>
-                            <strong>Explanation:</strong> {evalItem?.explanation || q.explanation}
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
-                {!quizSubmitted ? (
-                  <button
-                    type="button"
-                    disabled={quizEvaluating}
-                    onClick={handleSubmitPracticeQuiz}
-                    className="px-4 py-2 rounded-xl text-sm font-semibold btn-accent"
-                  >
-                    {quizEvaluating ? 'Evaluating…' : 'Submit Answers'}
-                  </button>
-                ) : (
-                  <div className="text-sm font-bold flex flex-wrap gap-3" style={{ color: 'var(--accent-color)' }}>
-                    <span>
-                      Score: {quizScore} / {questions.length} ({quizEvaluation?.percentage ?? Math.round((quizScore / questions.length) * 100)}%)
-                    </span>
-                    {quizEvaluation && (
-                      <span className="text-xs font-medium" style={{ color: 'var(--text-muted)' }}>
-                        Correct: {quizEvaluation.correct_count} · Incorrect: {quizEvaluation.incorrect_count} · Unanswered: {quizEvaluation.unanswered_count}
-                      </span>
-                    )}
-                  </div>
-                )}
-              </div>
-            </div>
-            ) : (
-              <p className="text-sm text-center py-8" style={{ color: 'var(--text-muted)' }}>
-                Select a source and generate unlimited untimed {quizType.replace('_', ' ')} practice questions.
-              </p>
-            )}
-          </div>
-        )}
-
-        {activeTab === 'study_guides' && (
-          result ? (
-            <div className="space-y-4">
-              <div className="flex justify-between items-center">
-                <h3 className="text-lg font-bold" style={{ color: 'var(--text-primary)' }}>
-                  {String(content.title || 'Study Guide')}
-                </h3>
-                <button type="button" onClick={() => downloadJson('lumina-study-guide.json', content)} className="px-2.5 py-1 rounded-lg btn-outline text-xs flex items-center gap-1">
-                  <Download className="w-3 h-3" /> Export
-                </button>
-              </div>
-              {Boolean(content.overview) && <p className="text-sm panel-surface p-4" style={{ color: 'var(--text-secondary)' }}>{String(content.overview)}</p>}
-              {Array.isArray(content.sections) && content.sections.length > 0 ? (
-                <div className="grid md:grid-cols-2 gap-3">
-                  {(content.sections as Array<Record<string, unknown>>).map((sec, i) => (
-                    <div key={i} className="panel-surface p-4 space-y-1.5 text-xs">
-                      <div className="font-bold text-sm" style={{ color: 'var(--accent-color)' }}>{String(sec.heading || sec.title || `Section ${i + 1}`)}</div>
-                      {Boolean(sec.summary) && <p style={{ color: 'var(--text-secondary)' }}>{String(sec.summary)}</p>}
-                      {Array.isArray(sec.points) && (
-                        <ul className="list-disc pl-4 space-y-1" style={{ color: 'var(--text-secondary)' }}>
-                          {(sec.points as string[]).map((pt, pi) => <li key={pi}>{String(pt)}</li>)}
-                        </ul>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <pre className="text-xs whitespace-pre-wrap panel-surface p-4" style={{ color: 'var(--text-secondary)' }}>
-                  {JSON.stringify(content, null, 2)}
-                </pre>
-              )}
-            </div>
-          ) : (
-            <p className="text-sm text-center py-10" style={{ color: 'var(--text-muted)' }}>
-              Select a source and click Generate to create a structured study guide.
-            </p>
-          )
-        )}
-
-        {activeTab === 'infographics' && (
-          result ? (
-            <div className="space-y-4">
-              <div className="flex justify-between items-center">
-                <h3 className="text-lg font-bold" style={{ color: 'var(--text-primary)' }}>
-                  {String(content.title || 'Visual Infographic')}
-                </h3>
-                <button type="button" onClick={() => downloadJson('lumina-infographic.json', content)} className="px-2.5 py-1 rounded-lg btn-outline text-xs flex items-center gap-1">
-                  <Download className="w-3 h-3" /> Export
-                </button>
-              </div>
-              {Array.isArray(content.blocks) && content.blocks.length > 0 ? (
-                <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                  {(content.blocks as Array<Record<string, unknown>>).map((b, i) => (
-                    <div key={i} className="panel-surface p-4 space-y-1.5 border-t-4" style={{ borderTopColor: 'var(--accent-color)' }}>
-                      <div className="font-bold text-sm" style={{ color: 'var(--text-primary)' }}>{String(b.title || b.label || `Key Point ${i + 1}`)}</div>
-                      {Boolean(b.value) && <div className="text-xl font-extrabold" style={{ color: 'var(--accent-color)' }}>{String(b.value)}</div>}
-                      {Boolean(b.description) && <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>{String(b.description)}</p>}
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <pre className="text-xs whitespace-pre-wrap panel-surface p-4" style={{ color: 'var(--text-secondary)' }}>
-                  {JSON.stringify(content, null, 2)}
-                </pre>
-              )}
-            </div>
-          ) : (
-            <p className="text-sm text-center py-10" style={{ color: 'var(--text-muted)' }}>
-              Select a source and click Generate to create an educational infographic.
-            </p>
-          )
-        )}
-      </div>
-    </div>
-  );
-}
+                          placeholder="Wr
