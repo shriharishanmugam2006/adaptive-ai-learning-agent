@@ -76,3 +76,11 @@ body,
   border-color: var(--accent-color);
   outline: none;
 }
+
+.upload-tick { fill: none; stroke: #34d399; stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; }
+.upload-tick circle, .upload-tick path { stroke-dasharray: 1; stroke-dashoffset: 1; animation: tick-draw 0.7s forwards; }
+.upload-tick path { animation-duration: 0.4s; animation-delay: 0.6s; }
+@keyframes tick-draw { to { stroke-dashoffset: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .upload-tick circle, .upload-tick path { animation: none; stroke-dashoffset: 0; }
+}
