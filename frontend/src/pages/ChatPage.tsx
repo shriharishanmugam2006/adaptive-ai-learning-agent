@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Mic, MicOff, Pause, Play, Send, Square, Volume2, VolumeX } from 'lucide-react';
 import { api } from '../lib/api';
+import { ChatMarkdown, stripCitations } from '../components/ChatMarkdown';
 
 interface ChatMsg {
   role: 'user' | 'assistant';
@@ -82,7 +83,7 @@ export function ChatPage() {
   const speakText = (text: string, idx: number) => {
     if (!ttsSupported || !voiceEnabled) return;
     window.speechSynthesis.cancel();
-    const clean = text.replace(/[#*`>]+/g, ' ').replace(/\s+/g, ' ').trim();
+    const clean = stripCitations(text).replace(/[#*`>]+/g, ' ').replace(/\s+/g, ' ').trim();
     if (!clean) return;
     const utterance = new SpeechSynthesisUtterance(clean);
     utterance.rate = 1.0;
@@ -197,7 +198,7 @@ export function ChatPage() {
 
   return (
     <div className="grid lg:grid-cols-4 gap-5">
-      <div className="card-surface p-4 space-y-4 h-fit">
+      <div className="card-surface p-4 space-y-4 h-fit min-w-0">
         <div className="space-y-2">
           <h2 className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
             Document Context ({selectedIds.length})
@@ -236,7 +237,7 @@ export function ChatPage() {
         </div>
       </div>
 
-      <div className="lg:col-span-3 card-surface p-5 flex flex-col min-h-[540px]">
+      <div className="lg:col-span-3 min-w-0 card-surface p-5 flex flex-col min-h-[540px]">
         <div className="flex-1 space-y-4 overflow-y-auto mb-4">
           {messages.length === 0 && (
             <div className="text-center py-8 space-y-4">
@@ -261,13 +262,17 @@ export function ChatPage() {
           {messages.map((m, i) => (
             <div
               key={i}
-              className={`p-3.5 rounded-xl text-sm whitespace-pre-wrap ${m.role === 'user' ? 'ml-auto max-w-[82%]' : 'max-w-[92%]'}`}
+              className={`p-3.5 rounded-xl text-sm whitespace-pre-wrap min-w-0 [overflow-wrap:anywhere] ${m.role === 'user' ? 'ml-auto max-w-[82%]' : 'max-w-[92%]'}`}
               style={{
                 background: m.role === 'user' ? 'var(--accent-soft)' : 'var(--bg-panel)',
                 color: 'var(--text-primary)',
               }}
             >
-              <div>{m.content}</div>
+              {m.role === 'assistant' ? (
+                <ChatMarkdown text={m.references?.length ? stripCitations(m.content) : m.content} />
+              ) : (
+                <div>{m.content}</div>
+              )}
               {m.references && m.references.length > 0 && (
                 <div className="mt-2 pt-2 border-t text-[11px]" style={{ borderColor: 'var(--border-color)', color: 'var(--text-muted)' }}>
                   Sources: {Array.from(new Set(m.references.map((r) => r.filename))).join(', ')}
@@ -341,7 +346,7 @@ export function ChatPage() {
                 ? 'Listening… speak your question (you can edit before sending)'
                 : 'Ask a question or click the mic to speak…'
             }
-            className="flex-1 px-3.5 py-2.5 rounded-xl text-sm input-surface"
+            className="flex-1 min-w-0 px-3.5 py-2.5 rounded-xl text-sm input-surface"
           />
           <button
             type="submit"
