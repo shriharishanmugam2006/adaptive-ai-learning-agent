@@ -114,7 +114,7 @@ export function DocumentsPage() {
       >
         <Upload className="w-8 h-8 mx-auto mb-3" style={{ color: 'var(--accent-color)' }} />
         <p className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
-          Add or drag PDF, TXT, DOCX, or PPTX files here
+          Add PDF, TXT, DOCX, or PPTX study files
         </p>
         <p className="text-xs mt-1 mb-4" style={{ color: 'var(--text-muted)' }}>
           Your files are private to your account.
@@ -134,6 +134,9 @@ export function DocumentsPage() {
             }}
           />
         </label>
+        <p className="text-xs mt-3" style={{ color: 'var(--text-muted)' }}>
+          or drag files here
+        </p>
       </div>
       )}
 
