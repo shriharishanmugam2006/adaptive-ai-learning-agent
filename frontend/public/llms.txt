@@ -1,0 +1,7 @@
+# LUMINA AI
+
+> Turn your study notes into quizzes, flashcards, mind maps and presentations with LUMINA AI.
+
+## Pages
+
+- [Sign in](https://adaptive-ai-learning-agent.pages.dev/login): account required to use the study tools
