@@ -15,6 +15,7 @@ export function DocumentsPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [status, setStatus] = useState('');
+  const [done, setDone] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const loadDocs = async () => {
@@ -37,15 +38,18 @@ export function DocumentsPage() {
       return;
     }
     setBusy(true);
+    setDone(false);
     setError('');
     setStatus(`Uploading ${file.name}…`);
     try {
       const formData = new FormData();
       formData.append('file', file);
       await api.upload('/documents/upload', formData);
+      setDone(true);
       setStatus(`Uploaded and extracted ${file.name}.`);
       await loadDocs();
     } catch (err) {
+      setStatus('');
       setError(err instanceof Error ? err.message : 'Upload failed.');
     } finally {
       setBusy(false);
@@ -64,40 +68,6 @@ export function DocumentsPage() {
 
   return (
     <div className="space-y-5">
-      <div
-        onDragOver={(e) => e.preventDefault()}
-        onDrop={(e) => {
-          e.preventDefault();
-          const f = e.dataTransfer.files[0];
-          if (f) handleFile(f);
-        }}
-        className="card-surface p-8 text-center border-dashed border-2"
-        style={{ borderColor: 'var(--border-color)' }}
-      >
-        <Upload className="w-8 h-8 mx-auto mb-3" style={{ color: 'var(--accent-color)' }} />
-        <p className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
-          Drag and drop a PDF, TXT, DOCX, or PPTX study document
-        </p>
-        <p className="text-xs mt-1 mb-4" style={{ color: 'var(--text-muted)' }}>
-          Uploaded files are saved privately under your account via Supabase RLS.
-        </p>
-        <label className="inline-block px-4 py-2 rounded-xl text-sm font-semibold btn-accent cursor-pointer">
-          Choose File
-          <input
-            type="file"
-            accept=".pdf,.txt,.docx,.pptx"
-            className="hidden"
-            disabled={busy}
-            onChange={(e) => {
-              const f = e.target.files?.[0];
-              if (f) handleFile(f);
-            }}
-          />
-        </label>
-        {status && <p className="text-xs mt-3 break-all" style={{ color: 'var(--accent-color)' }}>{status}</p>}
-        {error && <p className="text-xs mt-3 text-red-400 break-all">{error}</p>}
-      </div>
-
       <div className="card-surface p-5">
         <h2 className="text-base font-bold mb-3" style={{ color: 'var(--text-primary)' }}>
           My Documents ({docs.length})
@@ -141,6 +111,54 @@ export function DocumentsPage() {
             ))}
           </div>
         )}
+      </div>
+
+      <div
+        onDragOver={(e) => e.preventDefault()}
+        onDrop={(e) => {
+          e.preventDefault();
+          const f = e.dataTransfer.files[0];
+          if (f) handleFile(f);
+        }}
+        className="card-surface p-8 text-center border-dashed border-2"
+        style={{ borderColor: 'var(--border-color)' }}
+      >
+        {done ? (
+          <button type="button" onClick={() => { setDone(false); setStatus(''); }} className="text-sm font-semibold underline" style={{ color: 'var(--accent-color)' }}>
+            Upload another file
+          </button>
+        ) : (
+          <>
+        <Upload className="w-8 h-8 mx-auto mb-3" style={{ color: 'var(--accent-color)' }} />
+        <p className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
+          Drag and drop a PDF, TXT, DOCX, or PPTX study document
+        </p>
+        <p className="text-xs mt-1 mb-4" style={{ color: 'var(--text-muted)' }}>
+          Uploaded files are saved privately under your account via Supabase RLS.
+        </p>
+        <label className="inline-block px-4 py-2 rounded-xl text-sm font-semibold btn-accent cursor-pointer">
+          Choose File
+          <input
+            type="file"
+            accept=".pdf,.txt,.docx,.pptx"
+            className="hidden"
+            disabled={busy}
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) handleFile(f);
+            }}
+          />
+        </label>
+          </>
+        )}
+        {done && (
+          <svg viewBox="0 0 52 52" className="upload-tick w-16 h-16 mx-auto mt-3" aria-hidden="true">
+            <circle cx="26" cy="26" r="23" pathLength="1" />
+            <path d="M15 27l8 8 15-17" pathLength="1" />
+          </svg>
+        )}
+        {status && <p className="text-xs mt-3 break-all" style={{ color: 'var(--accent-color)' }}>{status}</p>}
+        {error && <p className="text-xs mt-3 text-red-400 break-all">{error}</p>}
       </div>
     </div>
   );
