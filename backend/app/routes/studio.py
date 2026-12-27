@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -97,12 +98,20 @@ def _build_studio_router(prefix: str, tag: str, artifact_type: str) -> APIRouter
             )
 
         try:
+            started = time.monotonic()
             raw_result = generate_artifact(
                 artifact_type=artifact_type,
                 selected_docs=usable_docs,
                 user_id=user.user_id,
                 provider=payload.provider,
                 presentation_options=payload.presentation_options if artifact_type == "presentation" else None,
+            )
+            logger.warning(
+                "TIMING %s: %.1f seconds, provider=%s, model=%s",
+                artifact_type,
+                time.monotonic() - started,
+                raw_result.get("source_provider") if isinstance(raw_result, dict) else None,
+                raw_result.get("model_name") if isinstance(raw_result, dict) else None,
             )
         except ModuleNotFoundError as exc:
             logger.error("Missing backend runtime dependency during %s generation: %s", artifact_type, exc.name)
