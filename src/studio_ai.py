@@ -561,7 +561,7 @@ def generate_studio_artifact(
         content_data = result.model_dump() if isinstance(result, InfographicPayload) else dict(result)
     elif artifact_type == "presentation":
         opts = presentation_options or {}
-        num_slides = max(4, min(12, int(opts.get("num_slides") or 7)))
+        num_slides = max(8, min(10, int(opts.get("num_slides") or 9)))
         custom_title = str(opts.get("title") or "").strip()
         audience = str(opts.get("audience") or "Undergraduate").strip()
         style = str(opts.get("style") or "Modern Academic").strip()
@@ -580,7 +580,9 @@ def generate_studio_artifact(
                     f"Create a clean {num_slides}-slide educational presentation strictly grounded in the sources. "
                     f"Audience: {audience}. Style: {style}. Content depth: {depth}. Language: {language}. "
                     f"{title_hint} "
-                    "Vary slide layout values across: title, concepts, visual, comparison, process, timeline, diagram, example, summary. "
+                    "Use only facts stated in the sources. Cover key concepts, definitions, any examples the sources give, "
+                    "and end with a summary. If the sources give no example, do not invent one. "
+                    "Keep each bullet under 18 words. Vary slide layout values across: title, concepts, visual, comparison, process, timeline, diagram, example, summary. "
                     "Avoid repetitive layouts and dense walls of text. Keep 3-4 crisp bullets per slide. "
                     "Include a concise key_takeaway, expandable concept_details, speaker_notes, and on at least 2-3 slides "
                     "include a helpful quiz_question and quiz_answer for student knowledge checks. "
