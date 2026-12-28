@@ -90,13 +90,20 @@ def send_chat_message(payload: ChatRequest, user: AuthenticatedUser = Depends(ge
         docs = docs_res.data or []
         if not docs:
             raise HTTPException(status_code=404, detail="No matching accessible documents found.")
-        return answer_chat(
-            question=question,
-            selected_docs=docs,
-            chat_history=payload.history,
-            provider=payload.provider,
-            user_id=user.user_id,
-        )
+        try:
+            return answer_chat(
+                question=question,
+                selected_docs=docs,
+                chat_history=payload.history,
+                provider=payload.provider,
+                user_id=user.user_id,
+            )
+        except Exception:
+            logger.exception("Document AI chat error for user %s", user.user_id)
+            raise HTTPException(
+                status_code=502,
+                detail="AI assistant could not respond right now. Please try again shortly.",
+            )
 
     try:
         return _answer_general_question(
