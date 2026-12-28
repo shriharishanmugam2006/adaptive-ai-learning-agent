@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { FileText, Trash2, Upload } from 'lucide-react';
 import { api } from '../lib/api';
+import { useAuth } from '../context/AuthContext';
 
 interface DocItem {
   id: string;
@@ -10,9 +11,21 @@ interface DocItem {
   created_at: string;
 }
 
+// Last list seen in this tab, saved per account so it can show instantly.
+function readCache(key: string): DocItem[] | null {
+  try {
+    const saved: unknown = JSON.parse(sessionStorage.getItem(key) || 'null');
+    return Array.isArray(saved) ? (saved as DocItem[]) : null;
+  } catch {
+    return null;
+  }
+}
+
 export function DocumentsPage() {
-  const [docs, setDocs] = useState<DocItem[]>([]);
-  const [loaded, setLoaded] = useState(false);
+  const { user } = useAuth();
+  const cacheKey = `lumina-docs:${user?.id ?? 'guest'}`;
+  const [docs, setDocs] = useState<DocItem[]>(() => readCache(cacheKey) ?? []);
+  const [loaded, setLoaded] = useState(() => readCache(cacheKey) !== null);
   const [loadError, setLoadError] = useState('');
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState(0);
@@ -25,6 +38,11 @@ export function DocumentsPage() {
     try {
       const res = await api.get<{ documents: DocItem[] }>('/documents?limit=200');
       setDocs(res.documents || []);
+      try {
+        sessionStorage.setItem(cacheKey, JSON.stringify(res.documents || []));
+      } catch {
+        // Storage can be unavailable; the page still works without it.
+      }
       setLoadError('');
     } catch (err) {
       setLoadError(err instanceof Error ? err.message : 'Could not fetch documents.');
