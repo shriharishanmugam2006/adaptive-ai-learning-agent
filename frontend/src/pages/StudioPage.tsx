@@ -199,6 +199,7 @@ export function StudioPage() {
   const [quizSubmitted, setQuizSubmitted] = useState(false);
   const [quizEvaluation, setQuizEvaluation] = useState<AssessmentEvaluation | null>(null);
   const [quizEvaluating, setQuizEvaluating] = useState(false);
+  const [quizSaveError, setQuizSaveError] = useState(false);
 
   const [sheetOpen, setSheetOpen] = useState(false);
   const workspaceRef = useRef<HTMLDivElement>(null);
@@ -321,6 +322,16 @@ export function StudioPage() {
       const evaluation = await evaluateAssessmentAuthoritative(api.post, items);
       setQuizEvaluation(evaluation);
       setQuizSubmitted(true);
+      // Save to Quiz History. The score stays on screen even if saving fails.
+      setQuizSaveError(false);
+      api
+        .post('/history', {
+          title: `Practice Quiz (${quizType.replace('_', ' ')})`,
+          difficulty: String(result?.difficulty || quizDifficulty),
+          source: String(result?.source_provider || 'gemini_ai'),
+          items,
+        })
+        .catch(() => setQuizSaveError(true));
     } finally {
       setQuizEvaluating(false);
     }
@@ -647,6 +658,11 @@ export function StudioPage() {
                     {quizEvaluation && (
                       <span className="text-xs font-medium" style={{ color: 'var(--text-muted)' }}>
                         Correct: {quizEvaluation.correct_count} · Incorrect: {quizEvaluation.incorrect_count} · Unanswered: {quizEvaluation.unanswered_count}
+                      </span>
+                    )}
+                    {quizSaveError && (
+                      <span className="text-xs font-medium" style={{ color: '#EF4444' }}>
+                        This result was not saved to Quiz History.
                       </span>
                     )}
                   </div>
