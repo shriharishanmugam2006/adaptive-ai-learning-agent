@@ -11,10 +11,10 @@ interface DocItem {
   created_at: string;
 }
 
-// Last list seen in this tab, saved per account so it can show instantly.
+// Last list seen on this device, saved per account so it can show instantly.
 function readCache(key: string): DocItem[] | null {
   try {
-    const saved: unknown = JSON.parse(sessionStorage.getItem(key) || 'null');
+    const saved: unknown = JSON.parse(localStorage.getItem(key) || 'null');
     return Array.isArray(saved) ? (saved as DocItem[]) : null;
   } catch {
     return null;
@@ -39,7 +39,7 @@ export function DocumentsPage() {
       const res = await api.get<{ documents: DocItem[] }>('/documents?limit=200');
       setDocs(res.documents || []);
       try {
-        sessionStorage.setItem(cacheKey, JSON.stringify(res.documents || []));
+        localStorage.setItem(cacheKey, JSON.stringify(res.documents || []));
       } catch {
         // Storage can be unavailable; the page still works without it.
       }
