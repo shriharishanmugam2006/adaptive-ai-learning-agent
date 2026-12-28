@@ -1,3 +1,4 @@
+import { useLocation } from 'react-router-dom';
 import React, { useEffect, useRef, useState } from 'react';
 import { BookOpen, Bug, Copy, FileText, Lightbulb, ListChecks, Mic, MicOff, Pause, Play, Plus, Send, Square, Volume2, VolumeX } from 'lucide-react';
 import { api } from '../lib/api';
@@ -47,7 +48,9 @@ function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
 
 export function ChatPage() {
   const [docs, setDocs] = useState<Array<{ id: string; filename: string }>>([]);
-  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const location = useLocation();
+  // Files picked on My Documents arrive already selected.
+  const [selectedIds, setSelectedIds] = useState<string[]>(() => (location.state as { docIds?: string[] } | null)?.docIds ?? []);
   const [messages, setMessages] = useState<ChatMsg[]>([]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);

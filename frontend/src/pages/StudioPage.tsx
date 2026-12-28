@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useLocation, useSearchParams } from 'react-router-dom';
 import {
   BookOpen,
   CheckCircle2,
@@ -122,7 +122,9 @@ export function StudioPage() {
   const initialTab = (params.get('tab') as StudioTab) || 'flashcards';
   const [activeTab, setActiveTab] = useState<StudioTab>(TABS.some((t) => t.key === initialTab) ? initialTab : 'flashcards');
   const [docs, setDocs] = useState<Array<{ id: string; filename: string }>>([]);
-  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const location = useLocation();
+  // Files picked on My Documents arrive already selected.
+  const [selectedIds, setSelectedIds] = useState<string[]>(() => (location.state as { docIds?: string[] } | null)?.docIds ?? []);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [result, setResult] = useState<Record<string, unknown> | null>(null);
