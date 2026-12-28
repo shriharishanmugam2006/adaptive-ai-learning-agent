@@ -38,6 +38,85 @@ const TABS: Array<{ key: StudioTab; label: string; icon: typeof Layers }> = [
   { key: 'presentations', label: 'Presentations', icon: Presentation },
 ];
 
+interface InfographicData {
+  subtitle?: string;
+  core_concepts?: string[];
+  process_flow?: Array<{ step_title: string; detail: string }>;
+  comparisons?: Array<{ concept_a: string; point_a: string; concept_b: string; point_b: string }>;
+}
+
+function InfographicView({ content }: { content: unknown }) {
+  const data = content as InfographicData;
+  const concepts = data.core_concepts ?? [];
+  const steps = data.process_flow ?? [];
+  const comparisons = data.comparisons ?? [];
+  const [known, setKnown] = useState<number[]>([]);
+  const [openStep, setOpenStep] = useState(0);
+  const [sides, setSides] = useState<Record<number, 'a' | 'b'>>({});
+  const accent = 'var(--accent-color)';
+  const border = 'var(--border-color)';
+
+  return (
+    <div className="space-y-6" style={{ color: 'var(--text-primary)' }}>
+      {data.subtitle && <p className="text-sm" style={{ color: 'var(--text-muted)' }}>{data.subtitle}</p>}
+
+      {concepts.length > 0 && (
+        <section className="space-y-2">
+          <h4 className="text-sm font-bold">Tap what you know ({known.length}/{concepts.length})</h4>
+          <progress className="w-full h-2" max={concepts.length} value={known.length} style={{ accentColor: accent }} />
+          <div className="flex flex-wrap gap-2">
+            {concepts.map((c, i) => {
+              const on = known.includes(i);
+              return (
+                <button key={i} type="button" aria-pressed={on} onClick={() => setKnown((k) => (on ? k.filter((x) => x !== i) : [...k, i]))} className="px-3 py-1.5 rounded-full border text-xs font-semibold transition active:scale-95" style={{ borderColor: on ? accent : border, background: on ? 'var(--accent-soft)' : 'transparent' }}>
+                  {on ? '✓ ' : ''}{c}
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {steps.length > 0 && (
+        <section className="space-y-2">
+          <h4 className="text-sm font-bold">Step by step</h4>
+          {steps.map((step, i) => (
+            <button key={i} type="button" aria-expanded={openStep === i} onClick={() => setOpenStep(openStep === i ? -1 : i)} className="w-full flex gap-3 text-left p-3 rounded-2xl border transition active:scale-[0.98]" style={{ borderColor: openStep === i ? accent : border }}>
+              <span className="w-7 h-7 shrink-0 rounded-full btn-accent flex items-center justify-center text-xs font-bold">{i + 1}</span>
+              <span className="min-w-0 flex-1">
+                <span className="block text-sm font-semibold pt-1">{step.step_title}</span>
+                {openStep === i && <span className="block text-xs mt-2 leading-relaxed">{step.detail}</span>}
+              </span>
+              <span aria-hidden="true" style={{ color: accent }}>{openStep === i ? '−' : '+'}</span>
+            </button>
+          ))}
+        </section>
+      )}
+
+      {comparisons.length > 0 && (
+        <section className="space-y-2">
+          <h4 className="text-sm font-bold">Compare</h4>
+          {comparisons.map((c, i) => {
+            const side = sides[i] ?? 'a';
+            return (
+              <div key={i} className="panel-surface p-3 space-y-3">
+                <div className="grid grid-cols-2 gap-2">
+                  {(['a', 'b'] as const).map((k) => (
+                    <button key={k} type="button" aria-pressed={side === k} onClick={() => setSides((v) => ({ ...v, [i]: k }))} className={`px-2 py-2 rounded-xl text-xs font-semibold ${side === k ? 'btn-accent' : 'btn-outline'}`}>
+                      {k === 'a' ? c.concept_a : c.concept_b}
+                    </button>
+                  ))}
+                </div>
+                <p className="text-sm leading-relaxed">{side === 'a' ? c.point_a : c.point_b}</p>
+              </div>
+            );
+          })}
+        </section>
+      )}
+    </div>
+  );
+}
+
 export function StudioPage() {
   const [params, setParams] = useSearchParams();
   const initialTab = (params.get('tab') as StudioTab) || 'flashcards';
@@ -585,9 +664,7 @@ export function StudioPage() {
                   ))}
                 </div>
               ) : (
-                <pre className="text-xs whitespace-pre-wrap panel-surface p-4" style={{ color: 'var(--text-secondary)' }}>
-                  {JSON.stringify(content, null, 2)}
-                </pre>
+                <InfographicView key={String(content.title)} content={content} />
               )}
             </div>
           ) : (
