@@ -181,7 +181,11 @@ def ensure_freellmapi_running(wait_seconds: float = 15.0) -> bool:
     return False
 
 
+import logging as _logging
 import threading as _threading
+import time as _time
+
+_monitor_logger = _logging.getLogger(__name__)
 
 _AUTOSTART_LOCK = _threading.Lock()
 _AUTOSTART_STATE: Dict[str, Any] = {
@@ -691,3 +695,77 @@ def generate_quiz_with_freellmapi(
     }
     quiz_cache.set(cache_key, payload)
     return payload
+
+
+# ---------------------------------------------------------------------------
+# Background health monitor: probes, reconnects and reports FreeLLMAPI health
+# ---------------------------------------------------------------------------
+_MONITOR_INTERVAL = 30.0  # seconds between checks while healthy
+_MONITOR_FIRST_RETRY = 5.0
+_MONITOR_MAX_RETRY = 120.0
+_STALE_AFTER = 180.0  # an old "down" result is ignored after this
+_MONITOR_LOCK = _threading.Lock()
+_MONITOR_STOP = _threading.Event()
+_MONITOR_THREAD: Any = None
+_HEALTH: Dict[str, Any] = {"status": "unknown", "failures": 0, "checked_at": 0.0}
+
+
+def check_freellmapi_once() -> float:
+    """Probe once, try to reconnect if needed, and return seconds until the next check."""
+    if not get_freellmapi_api_key() or not get_freellmapi_base_url():
+        with _MONITOR_LOCK:
+            _HEALTH.update(status="not_configured", failures=0, checked_at=_time.monotonic())
+        return _MONITOR_MAX_RETRY
+
+    available = bool(get_freellmapi_status(timeout=3.0)["available"])
+    if not available and is_freellmapi_autostart_enabled():
+        # Only launches the desktop app on a local Windows machine; otherwise a no-op.
+        if ensure_freellmapi_running(wait_seconds=10.0):
+            available = bool(get_freellmapi_status(timeout=3.0)["available"])
+
+    with _MONITOR_LOCK:
+        previous = _HEALTH["status"]
+        failures = 0 if available else _HEALTH["failures"] + 1
+        status = "up" if available else "down"
+        _HEALTH.update(status=status, failures=failures, checked_at=_time.monotonic())
+    if status != previous:
+        _monitor_logger.info("FreeLLMAPI is now %s", status)
+    if available:
+        return _MONITOR_INTERVAL
+    return min(_MONITOR_MAX_RETRY, _MONITOR_FIRST_RETRY * (2 ** min(failures - 1, 6)))
+
+
+def _monitor_loop() -> None:
+    while not _MONITOR_STOP.is_set():
+        try:
+            delay = check_freellmapi_once()
+        except Exception as exc:  # the monitor must never die
+            _monitor_logger.warning("FreeLLMAPI check failed: %s", type(exc).__name__)
+            delay = _MONITOR_INTERVAL
+        _MONITOR_STOP.wait(delay)
+
+
+def start_freellmapi_monitor() -> None:
+    """Start the monitor thread once. Returns immediately."""
+    global _MONITOR_THREAD
+    with _MONITOR_LOCK:
+        if _MONITOR_THREAD is not None and _MONITOR_THREAD.is_alive():
+            return
+        _MONITOR_STOP.clear()
+        _MONITOR_THREAD = _threading.Thread(target=_monitor_loop, name="freellmapi-monitor", daemon=True)
+        _MONITOR_THREAD.start()
+
+
+def stop_freellmapi_monitor() -> None:
+    _MONITOR_STOP.set()
+
+
+def get_freellmapi_health() -> str:
+    """Return up | down | not_configured | unknown (no URLs or secrets)."""
+    with _MONITOR_LOCK:
+        return str(_HEALTH["status"])
+
+
+def is_freellmapi_known_down() -> bool:
+    with _MONITOR_LOCK:
+        return _HEALTH["status"] == "down" and _time.monotonic() - _HEALTH["checked_at"] < _STALE_AFTER

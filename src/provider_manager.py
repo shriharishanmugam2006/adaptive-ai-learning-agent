@@ -63,6 +63,7 @@ from src.freellmapi_ai import (
     FreeLLMAPIChatAdapter,
     generate_quiz_with_freellmapi,
     get_freellmapi_status,
+    is_freellmapi_known_down,
 )
 from src.local_ai import (
     OllamaChatAdapter,
@@ -435,6 +436,9 @@ def get_ordered_provider_candidates(
         candidates.append(SOURCE_FREELLMAPI)
     if allow_local_fallback and get_local_ai_status(timeout=0.8)["available"]:
         candidates.append(SOURCE_LOCAL)
+    # Skip FreeLLMAPI while the monitor reports it down, unless it is the only option.
+    if len(candidates) > 1 and SOURCE_FREELLMAPI in candidates and is_freellmapi_known_down():
+        candidates.remove(SOURCE_FREELLMAPI)
     return eff, candidates
 
 
