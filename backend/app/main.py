@@ -58,6 +58,34 @@ app.add_middleware(
 )
 
 
+@app.on_event("startup")
+def start_ai_monitor() -> None:
+    """Watch FreeLLMAPI in a background thread; never blocks or breaks startup."""
+    try:
+        from src.freellmapi_ai import start_freellmapi_monitor
+
+        start_freellmapi_monitor()
+    except Exception:
+        logger.exception("FreeLLMAPI monitor could not start")
+
+
+@app.on_event("shutdown")
+def stop_ai_monitor() -> None:
+    try:
+        from src.freellmapi_ai import stop_freellmapi_monitor
+
+        stop_freellmapi_monitor()
+    except Exception:
+        logger.exception("FreeLLMAPI monitor could not stop")
+
+
+@app.get("/health/freellmapi", tags=["Health"])
+def freellmapi_health() -> dict:
+    from src.freellmapi_ai import get_freellmapi_health
+
+    return {"freellmapi": get_freellmapi_health()}
+
+
 @app.get("/health", tags=["Health"])
 def health_check() -> dict:
     return {"status": "ok", "service": cfg.app_name, "version": cfg.app_version}
