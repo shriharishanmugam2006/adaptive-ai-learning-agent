@@ -53,6 +53,34 @@ function InfographicView({ content }: { content: unknown }) {
   const [known, setKnown] = useState<number[]>([]);
   const [openStep, setOpenStep] = useState(0);
   const [sides, setSides] = useState<Record<number, 'a' | 'b'>>({});
+  const [playing, setPlaying] = useState(false);
+  const [placed, setPlaced] = useState(0);
+  const [wrong, setWrong] = useState<number | null>(null);
+  const [misses, setMisses] = useState(0);
+  const [order, setOrder] = useState<number[]>([]);
+
+  const startGame = () => {
+    const mixed = steps.map((_, i) => i);
+    for (let i = mixed.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [mixed[i], mixed[j]] = [mixed[j], mixed[i]];
+    }
+    setOrder(mixed);
+    setPlaced(0);
+    setMisses(0);
+    setWrong(null);
+    setPlaying(true);
+  };
+
+  const pick = (i: number) => {
+    if (i === placed) {
+      setPlaced(placed + 1);
+      setWrong(null);
+    } else {
+      setWrong(i);
+      setMisses(misses + 1);
+    }
+  };
   const accent = 'var(--accent-color)';
   const border = 'var(--border-color)';
 
@@ -63,7 +91,10 @@ function InfographicView({ content }: { content: unknown }) {
       {concepts.length > 0 && (
         <section className="space-y-2">
           <h4 className="text-sm font-bold">Tap what you know ({known.length}/{concepts.length})</h4>
-          <progress className="w-full h-2" max={concepts.length} value={known.length} style={{ accentColor: accent }} />
+          <div className="h-2 rounded-full overflow-hidden" style={{ background: 'var(--accent-soft)' }}>
+            <div className="h-full rounded-full transition-all duration-500" style={{ width: `${(known.length / concepts.length) * 100}%`, background: accent }} />
+          </div>
+          {known.length === concepts.length && <p className="text-sm font-bold">🎉 You know them all!</p>}
           <div className="flex flex-wrap gap-2">
             {concepts.map((c, i) => {
               const on = known.includes(i);
@@ -79,8 +110,33 @@ function InfographicView({ content }: { content: unknown }) {
 
       {steps.length > 0 && (
         <section className="space-y-2">
-          <h4 className="text-sm font-bold">Step by step</h4>
-          {steps.map((step, i) => (
+          <div className="flex justify-between items-center gap-2">
+            <h4 className="text-sm font-bold">{playing ? 'Tap the steps in order' : 'Step by step'}</h4>
+            <button type="button" onClick={playing ? () => setPlaying(false) : startGame} className="px-3 py-1.5 rounded-full text-xs font-semibold btn-accent active:scale-95">
+              {playing ? 'Back to learning' : '🎮 Play'}
+            </button>
+          </div>
+          {playing && (
+            <div className="space-y-2" aria-live="polite">
+              {steps.slice(0, placed).map((step, i) => (
+                <div key={i} className="p-3 rounded-2xl border text-sm font-semibold" style={{ borderColor: accent, background: 'var(--accent-soft)' }}>
+                  ✓ {i + 1}. {step.step_title}
+                </div>
+              ))}
+              {order.filter((i) => i >= placed).map((i) => (
+                <button key={i} type="button" onClick={() => pick(i)} className={`w-full p-3 rounded-2xl text-sm font-semibold btn-outline active:scale-95 transition ${wrong === i ? 'border-red-500 text-red-500' : ''}`}>
+                  {steps[i].step_title}{wrong === i ? ' ✗ Not yet' : ''}
+                </button>
+              ))}
+              {placed === steps.length && (
+                <div className="text-center space-y-2 p-3">
+                  <p className="text-base font-bold">🏆 {misses === 0 ? 'Perfect round!' : `Done with ${misses} wrong ${misses === 1 ? 'tap' : 'taps'}.`}</p>
+                  <button type="button" onClick={startGame} className="px-4 py-2 rounded-xl text-sm font-semibold btn-accent">Play again</button>
+                </div>
+              )}
+            </div>
+          )}
+          {!playing && steps.map((step, i) => (
             <button key={i} type="button" aria-expanded={openStep === i} onClick={() => setOpenStep(openStep === i ? -1 : i)} className="w-full flex gap-3 text-left p-3 rounded-2xl border transition active:scale-[0.98]" style={{ borderColor: openStep === i ? accent : border }}>
               <span className="w-7 h-7 shrink-0 rounded-full btn-accent flex items-center justify-center text-xs font-bold">{i + 1}</span>
               <span className="min-w-0 flex-1">
