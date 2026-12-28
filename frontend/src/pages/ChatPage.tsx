@@ -1,6 +1,6 @@
 import { useLocation } from 'react-router-dom';
 import React, { useEffect, useRef, useState } from 'react';
-import { BookOpen, Bug, Copy, FileText, Lightbulb, ListChecks, Mic, MicOff, Pause, Play, Plus, Send, Square, Volume2, VolumeX } from 'lucide-react';
+import { BookOpen, Bug, Copy, FileText, Lightbulb, ListChecks, Mic, MicOff, Pause, Play, Plus, Send, Upload, Square, Volume2, VolumeX } from 'lucide-react';
 import { api } from '../lib/api';
 import { ChatMarkdown, stripCitations } from '../components/ChatMarkdown';
 
@@ -57,6 +57,8 @@ export function ChatPage() {
   const [error, setError] = useState('');
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
+  const [uploading, setUploading] = useState('');
+  const [uploadError, setUploadError] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
@@ -181,6 +183,35 @@ export function ChatPage() {
 
   const copyAnswer = (text: string, idx: number) => {
     navigator.clipboard?.writeText(stripCitations(text)).then(() => setCopiedIdx(idx)).catch(() => {});
+  };
+
+  // Upload from the notes panel, then select the new files straight away.
+  const uploadFiles = async (files: File[]) => {
+    if (uploading || files.length === 0) return;
+    setUploadError('');
+    const knownIds = new Set(docs.map((d) => d.id));
+    const failed: string[] = [];
+    for (const file of files) {
+      setUploading(file.name);
+      try {
+        const formData = new FormData();
+        formData.append('file', file);
+        await api.upload('/documents/upload', formData);
+      } catch (err) {
+        failed.push(`${file.name}: ${err instanceof Error ? err.message : 'Upload failed.'}`);
+      }
+    }
+    try {
+      const res = await api.get<{ documents: typeof docs }>('/documents?limit=200');
+      const all = res.documents || [];
+      setDocs(all);
+      const added = all.filter((d) => !knownIds.has(d.id)).map((d) => d.id);
+      setSelectedIds((prev) => [...prev, ...added.filter((id) => !prev.includes(id))]);
+    } catch {
+      failed.push('Could not refresh your file list. Reload the page.');
+    }
+    setUploadError(failed.join(' '));
+    setUploading('');
   };
 
   const handleSend = (e: React.FormEvent) => {
@@ -422,6 +453,23 @@ export function ChatPage() {
                 </button>
               );
             })}
+            <label className="w-full flex items-center justify-center gap-2 p-3 rounded-2xl border-2 border-dashed text-sm font-semibold cursor-pointer active:scale-95" style={{ borderColor: 'var(--accent-color)' }}>
+              <Upload className="w-4 h-4" />
+              <span className="min-w-0 truncate">{uploading ? `Uploading ${uploading}…` : 'Upload a file'}</span>
+              <input
+                type="file"
+                multiple
+                accept=".pdf,.txt,.docx,.pptx"
+                className="sr-only"
+                disabled={uploading !== ''}
+                onChange={(e) => {
+                  const files = Array.from(e.target.files ?? []);
+                  e.target.value = '';
+                  uploadFiles(files);
+                }}
+              />
+            </label>
+            {uploadError && <p role="alert" className="text-xs text-red-400 break-words">{uploadError}</p>}
             <button
               type="button"
               aria-pressed={voiceEnabled}
