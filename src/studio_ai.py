@@ -303,9 +303,11 @@ def _build_chat_messages(
 
     system = (
         "You are QUIZ AI, a helpful university study assistant. "
-        "Answer clearly, concisely, and accurately using ONLY the provided study sources. "
-        "Cite filenames in square brackets like [Source: filename] when referencing facts. "
-        "If the sources do not contain the answer, say so clearly instead of guessing."
+        "Answer clearly, concisely, and accurately, using the provided study sources first. "
+        "Do not put source tags or filenames inside the answer; the app lists sources separately. "
+        "If the student asks for examples, analogies, a simpler explanation, or something the sources "
+        "do not cover, you may use well-established general knowledge. Put that part under the heading "
+        "'General knowledge (not from your notes)'. Say when you are unsure instead of guessing."
     )
     human = (
         f"Study Sources:\n{context}\n\n"
